@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-13
+
+- feat(engine): 实现 HTTP 单流下载到文件
+
+变更文件：新增 2、修改 9、删除 0
+
+- 新增 `crates/engine/src/transfer.rs`
+- 新增 `crates/engine/src/transfer/tests.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/engine/Cargo.toml`
+- 修改 `crates/engine/src/lib.rs`
+- 修改 `"docs/01-\346\212\200\346\234\257\346\240\210.md"`
+- 修改 `"docs/04-\344\270\213\350\275\275\345\274\225\346\223\216.md"`
+- 修改 `"docs/06-\345\267\245\347\250\213\344\270\216\344\272\244\344\273\230.md"`
+
 ## [0.5.6] - 2026-12-13
 
 - fix(process): 统一日常修订号升级规则
