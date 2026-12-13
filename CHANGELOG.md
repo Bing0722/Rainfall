@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-13
+
+- test(engine): 对比单流与四段下载的五轮中位吞吐
+
+变更文件：新增 0、修改 6、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/engine/tests/stage_two.rs`
+- 修改 `"docs/06-\345\267\245\347\250\213\344\270\216\344\272\244\344\273\230.md"`
+
 ## [0.6.3] - 2026-12-13
 
 - feat(engine): 断流后仅重试失败段的未写区间

@@ -286,3 +286,149 @@ async fn repeated_416_reprobes_once_and_stops_stalled_siblings() {
     job.await.unwrap();
     server.join().unwrap();
 }
+
+fn send_body(socket: &mut TcpStream, data: &[u8], paced: bool) {
+    if !paced {
+        socket.write_all(data).unwrap();
+        return;
+    }
+    let start = std::time::Instant::now();
+    for (i, block) in data.chunks(PREFIX).enumerate() {
+        let deadline = start + Duration::from_secs_f64((i + 1) as f64 / 128.0);
+        thread::sleep(deadline.saturating_duration_since(std::time::Instant::now()));
+        socket.write_all(block).unwrap();
+    }
+}
+
+fn bench_server(listener: TcpListener, bytes: Vec<u8>, paced: bool) {
+    for round in 0..10 {
+        probe(&listener);
+        if round % 2 == 0 {
+            let (mut socket, h) = accept(&listener);
+            assert!(!h.contains("range:"));
+            head(&mut socket);
+            send_body(&mut socket, &bytes, paced);
+        } else {
+            thread::scope(|scope| {
+                for _ in 0..4 {
+                    let (mut socket, start, end) = range(&listener);
+                    let data = &bytes[start..end];
+                    scope.spawn(move || {
+                        partial(&mut socket, start, end);
+                        send_body(&mut socket, data, paced);
+                    });
+                }
+            });
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "ten timed downloads, optionally against a dedicated LAN server"]
+async fn throughput() {
+    compare(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "ten paced loopback downloads"]
+async fn paced_comparison() {
+    compare(true).await;
+}
+
+async fn compare(paced: bool) {
+    use sha2::{Digest, Sha256};
+    use std::time::Instant;
+    let (listener, mut spec) = setup("benchmark");
+    let external = if paced {
+        None
+    } else {
+        std::env::var("RAINFALL_BENCH_URL").ok()
+    };
+    let (digest, server) = if let Some(url) = external {
+        spec.url = url;
+        let digest = std::env::var("RAINFALL_BENCH_SHA256")
+            .unwrap()
+            .to_ascii_lowercase();
+        assert_eq!(digest.len(), 64);
+        (
+            digest
+                .as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| u8::from_str_radix(std::str::from_utf8(b).unwrap(), 16).unwrap())
+                .collect::<Vec<_>>(),
+            None,
+        )
+    } else {
+        assert!(paced || std::env::var_os("RAINFALL_BENCH_SHA256").is_none());
+        let bytes = source();
+        (
+            Sha256::digest(&bytes).to_vec(),
+            Some(thread::spawn(move || bench_server(listener, bytes, paced))),
+        )
+    };
+    let mut rates = [Vec::new(), Vec::new()];
+    let mut identity = None;
+    for round in 0..5 {
+        for (index, limit) in [1, 4].into_iter().enumerate() {
+            let (handle, inbox, mut events) = channels();
+            let job = tokio::spawn(inbox.run_with_limit(Ok(Store::default()), limit));
+            assert!(matches!(events.recv().await, Some(Event::Loaded(_))));
+            let start = Instant::now();
+            handle.create(spec.clone()).unwrap();
+            let task = loop {
+                let t = next(&mut events).await;
+                if t.state == Completed {
+                    break t;
+                }
+            };
+            let elapsed = start.elapsed().as_secs_f64();
+            handle.shutdown();
+            job.await.unwrap();
+            assert_eq!(task.segments.rows().len(), limit as usize);
+            let size = task.segments.downloaded();
+            let key = (task.final_url.unwrap(), task.validator.unwrap(), size);
+            assert!(
+                identity.get_or_insert(key.clone()) == &key,
+                "source changed"
+            );
+            let path = task.path.unwrap();
+            let mut file = fs::File::open(&path).unwrap();
+            let mut hash = Sha256::new();
+            use std::io::Read;
+            assert_eq!(file.metadata().unwrap().len(), size as u64);
+            let mut buf = vec![0; PREFIX];
+            loop {
+                let n = file.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                hash.update(&buf[..n]);
+            }
+            drop(file);
+            fs::remove_file(path).unwrap();
+            assert_eq!(hash.finalize().to_vec(), digest);
+            let rate = size as f64 * 8.0 / elapsed / 1e6;
+            rates[index].push(rate);
+            println!(
+                "round={} segments={limit} bytes={size} seconds={elapsed:.4} Mbit/s={rate:.2}",
+                round + 1
+            );
+        }
+    }
+    fs::remove_dir(spec.directory).unwrap();
+    for samples in &mut rates {
+        samples.sort_by(f64::total_cmp)
+    }
+    let [one, four] = rates.map(|s| s[2]);
+    println!(
+        "median Mbit/s single={one:.2} four={four:.2} ratio={:.3}",
+        four / one
+    );
+    if let Some(server) = server {
+        server.join().unwrap()
+    } else {
+        assert!(four >= 850.0, "below 85% of 1 Gbit/s")
+    }
+}
