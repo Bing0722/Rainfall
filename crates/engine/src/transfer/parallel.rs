@@ -1,5 +1,9 @@
 use super::*;
 use rainfall_domain::TaskRecord;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU8, Ordering},
+};
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinSet,
@@ -7,11 +11,7 @@ use tokio::{
 
 pub(crate) enum Prepared {
     Single(FullResponse),
-    Ranges {
-        client: HttpClient,
-        task: Box<TaskRecord>,
-        limit: usize,
-    },
+    Ranges { client: HttpClient, limit: usize },
 }
 
 impl HttpClient {
@@ -43,7 +43,7 @@ impl HttpClient {
             (
                 Prepared::Ranges {
                     client: self.clone(),
-                    task: Box::new(t.clone()),
+
                     limit: limit.clamp(1, 6) as usize,
                 },
                 p.url,
@@ -82,17 +82,16 @@ impl Prepared {
         self,
         run: Run,
         file: File,
+        task: TaskRecord,
         mut stop: oneshot::Receiver<()>,
         mut progress: impl FnMut(Position),
     ) -> Result<TransferReport, TransferError> {
-        let (client, task, limit) = match self {
+        let (client, limit) = match self {
             Self::Single(full) => return full.save_controlled(run, file, stop, progress).await,
-            Self::Ranges {
-                client,
-                task,
-                limit,
-            } => (client, task, limit),
+            Self::Ranges { client, limit } => (client, limit),
         };
+        let task = Arc::new(task);
+        let retries = Arc::new(AtomicU8::new(0));
         let mut writer = Writer::start(run, file, task.segments.clone());
         let mut readers = JoinSet::new();
         let (tx, mut rx) = mpsc::channel::<Pending>(limit);
@@ -113,7 +112,10 @@ impl Prepared {
                     let task = task.clone();
                     let tx = tx.clone();
                     let row = *row;
-                    readers.spawn(async move { client.read_segment(&task, index, row, tx).await });
+                    let retries = retries.clone();
+                    readers.spawn(async move {
+                        client.read_segment(&task, index, row, tx, &retries).await
+                    });
                 }
                 if readers.is_empty() {
                     return Ok(());
@@ -160,6 +162,7 @@ impl HttpClient {
         index: usize,
         row: rainfall_domain::Segment,
         tx: mpsc::Sender<Pending>,
+        retries: &AtomicU8,
     ) -> Result<(), TransferError> {
         let url = Url::parse(task.final_url.as_deref().ok_or(TransferError::Restart)?)
             .map_err(|_| TransferError::InvalidUrl)?;
@@ -167,32 +170,84 @@ impl HttpClient {
         let total = task.segments.total().ok_or(TransferError::Restart)?;
         let end = row.end.ok_or(TransferError::Restart)?;
         let mut offset = row.committed_offset;
-        let mut response = self
-            .range_request(&task.url, &url, token, total, offset, end)
-            .await?;
-        while let Some(chunk) = timeout(IDLE, response.chunk())
-            .await
-            .map_err(|_| TransferError::Timeout)??
-        {
-            if chunk.len() as i64 > end - offset {
-                return Err(TransferError::InvalidResponse);
+        let mut failures = 0;
+        let mut reprobed = false;
+        loop {
+            let result = async {
+                let mut response = self
+                    .range_request(&task.url, &url, token, total, offset, end)
+                    .await?;
+                while let Some(chunk) = timeout(IDLE, response.chunk())
+                    .await
+                    .map_err(|_| TransferError::Timeout)??
+                {
+                    if chunk.len() as i64 > end - offset {
+                        return Err(TransferError::InvalidResponse);
+                    }
+                    for data in chunk.chunks(MAX_BLOCK) {
+                        let (ack, receipt) = oneshot::channel();
+                        tx.send(Pending {
+                            segment: index,
+                            offset,
+                            data: data.into(),
+                            ack,
+                        })
+                        .await
+                        .map_err(|_| WriteError::Stopped)?;
+                        offset = receipt.await.map_err(|_| WriteError::Stopped)?;
+                    }
+                }
+                if offset != end {
+                    return Err(TransferError::Incomplete);
+                }
+                Ok(())
             }
-            for data in chunk.chunks(MAX_BLOCK) {
-                let (ack, receipt) = oneshot::channel();
-                tx.send(Pending {
-                    segment: index,
-                    offset,
-                    data: data.into(),
-                    ack,
-                })
-                .await
-                .map_err(|_| WriteError::Stopped)?;
-                offset = receipt.await.map_err(|_| WriteError::Stopped)?;
+            .await;
+            let Err(error) = result else { return Ok(()) };
+            if offset >= end {
+                return Err(error);
             }
+            if matches!(
+                error,
+                TransferError::Status(StatusCode::RANGE_NOT_SATISFIABLE)
+            ) {
+                if reprobed {
+                    return Err(TransferError::Restart);
+                }
+                reprobed = true;
+                let p = self.probe(&task.url).await?.ok_or(TransferError::Restart)?;
+                let copy = task.clone();
+                if p.url != url
+                    || p.total != total
+                    || p.token != token
+                    || tokio::task::spawn_blocking(move || crate::target::verify(&copy))
+                        .await
+                        .map_err(|_| WriteError::Stopped)?
+                        .is_err()
+                {
+                    return Err(TransferError::Restart);
+                }
+                continue;
+            }
+            let transient = match &error {
+                TransferError::Incomplete | TransferError::Timeout => true,
+                TransferError::Network(e) => e.is_body() || e.is_decode(),
+                TransferError::Status(s) => matches!(s.as_u16(), 500 | 502 | 503 | 504),
+                _ => false,
+            };
+            failures += 1;
+            if !transient || failures >= 3 || retries.fetch_add(1, Ordering::Relaxed) >= 5 {
+                return Err(error);
+            }
+            let jitter = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .subsec_nanos()
+                % 401;
+            tokio::time::sleep(Duration::from_millis(
+                u64::from(800 + jitter) << (failures - 1),
+            ))
+            .await;
         }
-        if offset != end {
-            return Err(TransferError::InvalidResponse);
-        }
-        Ok(())
     }
 }

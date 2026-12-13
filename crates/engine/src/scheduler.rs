@@ -409,6 +409,7 @@ impl<S: TaskStore> Scheduler<S> {
                 t.validator = info.validator;
                 if !stopping {
                     let count = t.segments.rows().len();
+                    let checkpoint = t.clone();
                     transition(&mut t, Downloading);
                     self.commit(t, false)?;
                     let (stop, rx) = oneshot::channel();
@@ -424,7 +425,7 @@ impl<S: TaskStore> Scheduler<S> {
                     );
                     self.workers.spawn(async move {
                         let result = response
-                            .save_controlled(run, file, rx, |pos| {
+                            .save_controlled(run, file, checkpoint, rx, |pos| {
                                 tx.send_modify(|rows| rows[pos.segment] = Some(pos));
                             })
                             .await;

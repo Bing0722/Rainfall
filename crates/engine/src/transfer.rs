@@ -32,6 +32,8 @@ pub enum TransferError {
     Status(StatusCode),
     #[error("invalid full response")]
     InvalidResponse,
+    #[error("range body ended prematurely")]
+    Incomplete,
     #[error("network timeout")]
     Timeout,
     #[error("HTTP transfer failed")]

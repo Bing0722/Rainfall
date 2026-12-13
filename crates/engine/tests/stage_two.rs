@@ -189,3 +189,100 @@ async fn four_readers_pause_then_restore_only_unfinished_ranges() {
     handle.shutdown();
     job.await.unwrap();
 }
+
+#[tokio::test]
+async fn retry_only_missing_suffix() {
+    let (listener, spec) = setup("gap");
+    let server = thread::spawn(move || {
+        let bytes = source();
+        probe(&listener);
+        let mut requests = Vec::new();
+        for _ in 0..5 {
+            let (mut s, start, end) = range(&listener);
+            requests.push((start, end));
+            partial(&mut s, start, end);
+            let until = if start == 2 * PART {
+                start + PREFIX
+            } else {
+                end
+            };
+            s.write_all(&bytes[start..until]).unwrap();
+        }
+        requests.sort();
+        assert_eq!(
+            requests,
+            [
+                (0, PART),
+                (PART, 2 * PART),
+                (2 * PART, 3 * PART),
+                (2 * PART + PREFIX, 3 * PART),
+                (3 * PART, SIZE)
+            ]
+        );
+        bytes
+    });
+    let (handle, inbox, mut events) = channels();
+    let job = tokio::spawn(inbox.run(Ok(Store::default())));
+    handle.create(spec).unwrap();
+    loop {
+        let t = next(&mut events).await;
+        if t.state == Completed {
+            verify(t, server.join().unwrap());
+            break;
+        }
+    }
+    handle.shutdown();
+    job.await.unwrap();
+}
+
+#[tokio::test]
+async fn repeated_416_reprobes_once_and_stops_stalled_siblings() {
+    let (listener, spec) = setup("416");
+    let server = thread::spawn(move || {
+        probe(&listener);
+        let mut sockets: Vec<_> = (0..4).map(|_| range(&listener)).collect();
+        let (mut socket, start, end) = sockets.pop().unwrap();
+        let reject = |s: &mut TcpStream| {
+            write!(s,"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{SIZE}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap()
+        };
+        reject(&mut socket);
+        probe(&listener);
+        let (mut s, a, b) = range(&listener);
+        assert_eq!((a, b), (start, end));
+        reject(&mut s);
+        // All original producers must exit even though the other headers never arrived.
+        for (mut sibling, _, _) in sockets {
+            use std::io::Read;
+            sibling
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            match sibling.read(&mut [0]) {
+                Ok(0) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
+                other => panic!("unexpected socket state: {other:?}"),
+            }
+        }
+    });
+    let (handle, inbox, mut events) = channels();
+    let job = tokio::spawn(inbox.run(Ok(Store::default())));
+    handle.create(spec).unwrap();
+    loop {
+        if let Event::Changed(t) = timeout(Duration::from_secs(10), events.recv())
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            assert_ne!(t.state, Completed);
+            if t.state == Failed {
+                assert_eq!(t.error.as_deref(), Some("restart"));
+                assert_eq!(t.segments.downloaded(), 0);
+                fs::remove_file(t.path.unwrap()).unwrap();
+                fs::remove_dir(t.directory).unwrap();
+                break;
+            }
+        }
+    }
+    handle.shutdown();
+    job.await.unwrap();
+    server.join().unwrap();
+}

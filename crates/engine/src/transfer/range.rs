@@ -140,9 +140,16 @@ impl HttpClient {
         {
             return Err(TransferError::Restart);
         }
-        let response = self
+        let response = match self
             .range_request(address, &url, &token, n, old.offset, n)
-            .await?;
+            .await
+        {
+            Err(TransferError::Status(StatusCode::RANGE_NOT_SATISFIABLE)) => {
+                self.probe(address).await?;
+                return Err(TransferError::Restart);
+            }
+            result => result?,
+        };
         Ok(FullResponse {
             response,
             total: Some(n),
@@ -165,11 +172,6 @@ impl HttpClient {
             .request(address, Method::GET, Some((&bytes, Some(token))))
             .await?;
         match response.status() {
-            StatusCode::RANGE_NOT_SATISFIABLE => {
-                drop(response);
-                self.probe(address).await?;
-                return Err(TransferError::Restart);
-            }
             StatusCode::OK => return Err(TransferError::Restart),
             StatusCode::PARTIAL_CONTENT => {}
             status => return Err(TransferError::Status(status)),

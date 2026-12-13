@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-13
+
+- feat(engine): 断流后仅重试失败段的未写区间
+
+变更文件：新增 0、修改 11、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/engine/src/scheduler.rs`
+- 修改 `crates/engine/src/transfer.rs`
+- 修改 `crates/engine/src/transfer/parallel.rs`
+- 修改 `crates/engine/src/transfer/range.rs`
+- 修改 `crates/engine/tests/stage_two.rs`
+- 修改 `"docs/04-\344\270\213\350\275\275\345\274\225\346\223\216.md"`
+- 修改 `"docs/06-\345\267\245\347\250\213\344\270\216\344\272\244\344\273\230.md"`
+
 ## [0.6.2] - 2026-12-13
 
 - feat(engine): 按持久化段表并发下载未完成区间
