@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-13
+
+- feat(engine): 按安全续传条件规划分段
+
+变更文件：新增 1、修改 7、删除 0
+
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `CHANGELOG.md`
+- 修改 `crates/engine/Cargo.toml`
+- 修改 `crates/engine/src/lib.rs`
+- 新增 `crates/engine/src/planner.rs`
+- 修改 `docs/04-下载引擎.md`
+- 修改 `VERSION`
+
 ## [0.5.3] - 2026-12-13
 
 - feat(domain): 校验分段检查点与绝对进度
