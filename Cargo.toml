@@ -3,13 +3,17 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.5.13"
+version = "0.5.14"
 edition = "2024"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
 [workspace.dependencies]
+rainfall_engine = { path = "crates/engine" }
+rainfall_app = { path = "crates/app" }
+rainfall_storage = { path = "crates/storage" }
+directories = "6.0"
 rainfall_core = { path = "crates/core" }
 fs2 = "0.4"
 winapi-util = "0.1"
@@ -35,3 +39,11 @@ workspace = true
 
 [dependencies]
 rainfall_ui.workspace = true
+rainfall_app.workspace = true
+rainfall_engine.workspace = true
+rainfall_storage.workspace = true
+
+[dev-dependencies]
+rusqlite.workspace = true
+sha2.workspace = true
+tokio.workspace = true

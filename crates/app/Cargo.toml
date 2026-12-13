@@ -8,3 +8,6 @@ publish = false
 workspace = true
 
 [dependencies]
+rainfall_engine.workspace = true
+directories.workspace = true
+tokio.workspace = true

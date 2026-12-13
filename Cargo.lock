@@ -1279,6 +1279,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "directories"
+version = "6.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16f5094c54661b38d03bd7e50df373292118db60b585c08a411c6d840017fe7d"
+dependencies = [
+ "dirs-sys 0.5.0",
+]
+
+[[package]]
 name = "dirs"
 version = "5.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5512,25 +5521,36 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rainfall"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
+ "rainfall_app",
+ "rainfall_engine",
+ "rainfall_storage",
  "rainfall_ui",
+ "rusqlite",
+ "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]
 name = "rainfall_app"
-version = "0.5.13"
+version = "0.5.14"
+dependencies = [
+ "directories",
+ "rainfall_engine",
+ "tokio",
+]
 
 [[package]]
 name = "rainfall_core"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "percent-encoding",
 ]
 
 [[package]]
 name = "rainfall_domain"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "rainfall_core",
  "thiserror 2.0.21",
@@ -5538,7 +5558,7 @@ dependencies = [
 
 [[package]]
 name = "rainfall_engine"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "fs2",
  "httpdate",
@@ -5552,7 +5572,7 @@ dependencies = [
 
 [[package]]
 name = "rainfall_storage"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "rainfall_domain",
  "rusqlite",
@@ -5561,7 +5581,7 @@ dependencies = [
 
 [[package]]
 name = "rainfall_ui"
-version = "0.5.13"
+version = "0.5.14"
 dependencies = [
  "gpui-kit",
 ]
