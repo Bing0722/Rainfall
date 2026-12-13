@@ -1,1 +1,177 @@
 //! Desktop views and interaction.
+mod copy;
+mod downloads;
+mod draft;
+
+use copy as t;
+use gpui_kit::{
+    assets::IconName as Glyph,
+    component::{
+        ActiveTheme, Disableable, Icon, Sizable, TitleBar, WindowExt,
+        button::{Button, ButtonVariants},
+        h_flex,
+        input::{Input, InputEvent, InputState},
+        tab::TabBar,
+        table::{Column, DataTable, TableDelegate, TableState},
+        v_flex,
+    },
+    prelude::FluentBuilder,
+    *,
+};
+
+gpui_kit::actions!(rainfall, [NewDownload, Find, ClearSearch, Details]);
+
+pub fn run() {
+    gpui_kit::application()
+        .with_assets(assets::AllAssets)
+        .run(|cx| {
+            gpui_kit::init(cx);
+            component::set_locale("zh-CN");
+            cx.bind_keys([
+                KeyBinding::new("ctrl-n", NewDownload, Some("Rainfall")),
+                KeyBinding::new("ctrl-f", Find, Some("Rainfall")),
+                KeyBinding::new("escape", ClearSearch, Some("Rainfall")),
+                KeyBinding::new("ctrl-i", Details, Some("Rainfall")),
+            ]);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit()
+                }
+            })
+            .detach();
+            // Windows requests initial bounds and the minimum client area in logical pixels.
+            let bounds = Bounds::centered(None, size(px(1120.), px(740.)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(900.), px(560.))),
+                ..TitleBar::window_options()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                window.set_window_title(t::APP);
+                cx.new(|cx| Shell::new(window, cx))
+            })
+            .detach_and_log_err(cx);
+        });
+}
+
+struct Shell {
+    focus: FocusHandle,
+    search: Entity<InputState>,
+    table: Entity<TableState<downloads::Downloads>>,
+    details: bool,
+    draft: draft::Draft,
+}
+
+impl Shell {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t::SEARCH));
+        let table = cx.new(|cx| TableState::new(downloads::Downloads::new(window), window, cx));
+        cx.subscribe(&search, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let query = input.read(cx).value();
+                this.table.update(cx, |table, cx| {
+                    table.delegate_mut().query = query;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.observe_window_bounds(window, |this, window, cx| this.resize(window, cx))
+            .detach();
+        Self {
+            focus,
+            search,
+            table,
+            details: false,
+            draft: draft::Draft::new(window, cx),
+        }
+    }
+
+    fn clear(&mut self, _: &ClearSearch, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        self.focus.focus(window, cx);
+    }
+
+    fn toggle_details(&mut self, _: &Details, window: &mut Window, cx: &mut Context<Self>) {
+        self.details = !self.details;
+        self.resize(window, cx);
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let border = cx.theme().border;
+        v_flex()
+            .size_full()
+            .key_context("Rainfall")
+            .track_focus(&self.focus)
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .text_sm()
+            .on_action(cx.listener(Self::clear))
+            .on_action(cx.listener(Self::toggle_details))
+            .on_action(cx.listener(|this, _: &NewDownload, w, cx| this.draft.open(w, cx)))
+            .on_action(
+                cx.listener(|this, _: &Find, w, cx| this.search.focus_handle(cx).focus(w, cx)),
+            )
+            .child(
+                TitleBar::new().h_12().child(
+                    h_flex()
+                        .flex_1()
+                        .px_3()
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .gap_2()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(
+                                    Icon::new(Glyph::CloudRain)
+                                        .size_6()
+                                        .text_color(cx.theme().link),
+                                )
+                                .child(t::APP),
+                        )
+                        .child(
+                            div().w_80().child(
+                                Input::new(&self.search)
+                                    .small()
+                                    .cleanable(true)
+                                    .prefix(Icon::new(Glyph::Search).small().text_color(muted))
+                                    .suffix(div().text_xs().text_color(muted).child("Ctrl+F")),
+                            ),
+                        )
+                        .child(div().flex_1()),
+                ),
+            )
+            .child(
+                h_flex()
+                    .px_4()
+                    .h_10()
+                    .border_b_1()
+                    .border_color(border)
+                    .child(
+                        TabBar::new("navigation")
+                            .underline()
+                            .selected_index(0)
+                            .child(t::DOWNLOADS),
+                    ),
+            )
+            .child(self.downloads(window, cx))
+            .child(
+                h_flex()
+                    .h_8()
+                    .px_4()
+                    .gap_4()
+                    .border_t_1()
+                    .border_color(border)
+                    .text_xs()
+                    .text_color(muted)
+                    .child(concat!("v", env!("CARGO_PKG_VERSION")))
+                    .child(t::ACTIVE_COUNT)
+                    .child(t::TOTAL_SPEED),
+            )
+    }
+}

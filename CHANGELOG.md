@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [0.5.8] - 2026-12-13
+
+- feat(ui): 建立阶段一下载窗口与新建草稿交互
+
+变更文件：新增 3、修改 8、删除 0
+
+- 新增 `crates/ui/src/copy.rs`
+- 新增 `crates/ui/src/downloads.rs`
+- 新增 `crates/ui/src/draft.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/Cargo.toml`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `"docs/05-\347\225\214\351\235\242\350\256\276\350\256\241.md"`
+- 修改 `src/main.rs`
+
 ## [0.5.7] - 2026-12-13
 
 - feat(engine): 实现 HTTP 单流下载到文件

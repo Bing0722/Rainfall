@@ -1,3 +1,5 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 fn main() {
-    println!("Rainfall {}", env!("CARGO_PKG_VERSION"));
+    rainfall_ui::run();
 }
