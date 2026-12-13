@@ -1,0 +1,25 @@
+# 仓库内统一按文本处理；Windows 单平台，检出时使用 CRLF
+* text=auto eol=crlf
+
+# Windows 脚本固定 CRLF，避免宿主解析异常
+*.ps1   text eol=crlf
+*.psm1  text eol=crlf
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+
+# git 钩子由 sh 执行，必须 LF，否则 shebang 解析失败
+.githooks/* text eol=lf
+
+# 二进制资源不做换行与合并处理
+*.png  binary
+*.jpg  binary
+*.ico  binary
+*.qm   binary
+*.woff binary
+*.woff2 binary
+*.ttf  binary
+*.otf  binary
+*.exe  binary
+
+# 锁文件不参与差异与换行转换
+Cargo.lock text eol=lf -diff

@@ -1,0 +1,39 @@
+# Rust 构建产物
+/target/
+**/target/
+*.rs.bk
+*.pdb
+*.ilk
+
+# Cargo 本地覆盖配置（不入库）
+.cargo/config.local.toml
+
+# 编辑器与 IDE
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+*.iml
+*.swp
+*~
+
+# 运行时与调试产物
+/logs/
+*.log
+*.dmp
+*.etl
+
+# 任务库与临时数据库
+*.db
+*.db-shm
+*.db-wal
+
+# 本地临时目录
+/tmp/
+/.tmp/
+/.scratch/
+
+# Windows
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
