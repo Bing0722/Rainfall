@@ -155,6 +155,7 @@ impl HttpClient {
         };
         Ok(FullResponse {
             response,
+            limiter: self.2.clone(),
             total: Some(n),
             offset: old.offset,
             validator: Some(token),

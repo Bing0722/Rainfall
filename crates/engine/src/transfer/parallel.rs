@@ -186,7 +186,14 @@ impl HttpClient {
                     if chunk.len() as i64 > end - offset {
                         return Err(TransferError::InvalidResponse);
                     }
-                    for data in chunk.chunks(MAX_BLOCK) {
+                    let mut rest = &chunk[..];
+                    while !rest.is_empty() {
+                        let n = self
+                            .limiter()
+                            .grant(task.id, rest.len().min(MAX_BLOCK))
+                            .await?;
+                        let (data, tail) = rest.split_at(n);
+                        rest = tail;
                         let (ack, receipt) = oneshot::channel();
                         tx.send(Pending {
                             segment: index,

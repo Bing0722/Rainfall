@@ -71,6 +71,7 @@ enum Command {
     Create(Spec, Priority),
     Parallel(u8),
     Retries(u8),
+    Rate(Option<i64>, i64),
     Resume(i64, bool),
 }
 
@@ -105,6 +106,12 @@ impl Handle {
             return Err(Fault::Invalid);
         }
         send(&self.commands, Command::Create(spec, priority))
+    }
+    pub fn set_rate(&self, id: Option<i64>, rate: i64) -> Result<(), Fault> {
+        if rate < 0 {
+            return Err(Fault::Invalid);
+        }
+        send(&self.commands, Command::Rate(id, rate))
     }
     pub fn set_retries(&self, count: u8) -> Result<(), Fault> {
         send(&self.commands, Command::Retries(count))
@@ -286,6 +293,14 @@ impl<S: TaskStore> Scheduler<S> {
 
     fn command(&mut self, cmd: Command) -> Result<(), Fault> {
         match cmd {
+            Command::Rate(id, rate) => {
+                if id.is_none_or(|id| self.tasks.contains_key(&id)) {
+                    self.client.limiter().set(id, rate);
+                } else {
+                    let _ = self.inbox.events.send(Event::Error(Fault::Invalid));
+                }
+                Ok(())
+            }
             Command::Retries(count) => {
                 self.retry_limit = count;
                 Ok(())
@@ -568,6 +583,7 @@ impl<S: TaskStore> Scheduler<S> {
         let mut tick = time::interval(Duration::from_millis(100));
         tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
         let mut saved = time::Instant::now();
+        let mut last = time::Instant::now();
         let mut closing = false;
         loop {
             if !closing {
@@ -587,6 +603,9 @@ impl<S: TaskStore> Scheduler<S> {
                     self.fact(run,fact).await?;
                 }
                 _=tick.tick()=>{
+                    let now=time::Instant::now();
+                    self.client.limiter().tick(now-last);
+                    last=now;
                     let flush=saved.elapsed()>=Duration::from_secs(2);
                     self.observe(flush)?;
                     if flush{saved=time::Instant::now();}

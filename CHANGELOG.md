@@ -6,6 +6,27 @@
 
 ## [Unreleased]
 
+## [0.6.7] - 2026-12-13
+
+- feat(engine): 按双层配额轮转分发下载带宽
+
+变更文件：新增 1、修改 13、删除 0
+
+- 新增 `crates/engine/src/limiter.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/lib.rs`
+- 修改 `crates/engine/src/lib.rs`
+- 修改 `crates/engine/src/scheduler.rs`
+- 修改 `crates/engine/src/scheduler/tests.rs`
+- 修改 `crates/engine/src/transfer.rs`
+- 修改 `crates/engine/src/transfer/parallel.rs`
+- 修改 `crates/engine/src/transfer/range.rs`
+- 修改 `"docs/04-\344\270\213\350\275\275\345\274\225\346\223\216.md"`
+- 修改 `"docs/06-\345\267\245\347\250\213\344\270\216\344\272\244\344\273\230.md"`
+
 ## [0.6.6] - 2026-12-13
 
 - feat(engine): 让可恢复失败按预算退避并释放任务槽位

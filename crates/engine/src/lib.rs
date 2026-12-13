@@ -1,4 +1,5 @@
 //! Download scheduling, transfer and disk coordination.
+mod limiter;
 mod planner;
 pub use planner::SegmentPlanner;
 pub mod scheduler;

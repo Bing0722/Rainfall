@@ -16,6 +16,12 @@ pub struct Controller {
     downloads: String,
 }
 impl Controller {
+    pub fn set_rate(&self, id: Option<i64>, rate: i64) -> Result<(), Fault> {
+        self.handle.set_rate(id, rate)
+    }
+    pub fn set_retries(&self, n: u8) -> Result<(), Fault> {
+        self.handle.set_retries(n)
+    }
     pub fn set_parallel(&self, count: u8) -> Result<(), Fault> {
         self.handle.set_parallel(count)
     }

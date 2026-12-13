@@ -2,6 +2,7 @@
 mod parallel;
 pub(crate) use parallel::Prepared;
 mod range;
+use crate::limiter::Limiter;
 use crate::{
     SegmentPlanner,
     writer::{MAX_BLOCK, Position, Run, WriteError, Writer},
@@ -99,6 +100,7 @@ impl From<reqwest::Error> for TransferError {
 pub struct HttpClient(
     Client,
     std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, Host>>>,
+    Limiter,
 );
 
 #[derive(Default, Clone)]
@@ -125,6 +127,9 @@ fn retry_after(response: &Response) -> Duration {
 }
 
 impl HttpClient {
+    pub(crate) fn limiter(&self) -> &Limiter {
+        &self.2
+    }
     pub fn new() -> Result<Self, TransferError> {
         Self::build(Client::builder())
     }
@@ -141,6 +146,7 @@ impl HttpClient {
                 .no_zstd()
                 .build()?,
             Default::default(),
+            Limiter::default(),
         ))
     }
 
@@ -149,7 +155,7 @@ impl HttpClient {
         if response.status() != StatusCode::OK {
             return Err(TransferError::Status(response.status()));
         }
-        FullResponse::validate(response)
+        FullResponse::validate(response, self.2.clone())
     }
 
     async fn request(
@@ -243,6 +249,7 @@ impl HttpClient {
 /// Headers have been checked before the caller reserves a new target.
 pub struct FullResponse {
     response: Response,
+    limiter: Limiter,
     total: Option<i64>,
     offset: i64,
     validator: Option<String>,
@@ -257,7 +264,7 @@ pub struct TransferReport {
 }
 
 impl FullResponse {
-    fn validate(response: Response) -> Result<Self, TransferError> {
+    fn validate(response: Response, limiter: Limiter) -> Result<Self, TransferError> {
         let headers = response.headers();
         if headers.contains_key(header::CONTENT_RANGE) {
             return Err(TransferError::InvalidResponse);
@@ -272,6 +279,7 @@ impl FullResponse {
         }
         Ok(Self {
             response,
+            limiter,
             total,
             offset: 0,
             validator: None,
@@ -360,7 +368,15 @@ impl FullResponse {
             {
                 return Err(TransferError::InvalidResponse);
             }
-            for data in chunk.chunks(MAX_BLOCK) {
+            let mut rest = &chunk[..];
+            while !rest.is_empty() {
+                let count = tokio::select! {
+                    biased;
+                    _=&mut stop=>return Err(TransferError::Interrupted),
+                    n=self.limiter.grant(run.task_id,rest.len().min(MAX_BLOCK))=>n?,
+                };
+                let (data, tail) = rest.split_at(count);
+                rest = tail;
                 if !matches!(
                     stop.try_recv(),
                     Err(tokio::sync::oneshot::error::TryRecvError::Empty)

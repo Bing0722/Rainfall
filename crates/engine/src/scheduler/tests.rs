@@ -202,3 +202,78 @@ async fn backoff_releases_slot_and_stops_at_budget() {
     job.await.unwrap();
     server.join().unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "60 seconds of real-time sampling after warmup"]
+async fn sustained_megabyte_per_second() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/test", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for i in 0..3 {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = BufReader::new(&s)
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|s| !s.is_empty())
+                .count();
+            write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Length: 80000000\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+            if i == 2 {
+                let buf = vec![42; 64000];
+                for _ in 0..1250 {
+                    if s.write_all(&buf).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    let (handle, inbox, mut events) = channels();
+    let job = tokio::spawn(inbox.run(Ok(Store::default())));
+    handle.set_rate(None, 1_000_000).unwrap();
+    handle
+        .create(Spec {
+            url,
+            immediate: true,
+            name: "rainfall-rate-test.bin".into(),
+            ..spec()
+        })
+        .unwrap();
+    handle.set_rate(Some(1), 2_000_000).unwrap();
+    let mut sample = None;
+    loop {
+        if let Event::Changed(t) = time::timeout(Duration::from_secs(5), events.recv())
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            assert_ne!(t.state, Failed);
+            if t.state == Paused {
+                std::fs::remove_file(t.path.unwrap()).unwrap();
+                break;
+            }
+            if t.state != Downloading || t.segments.downloaded() < 2_000_000 {
+                continue;
+            }
+            let bytes = t.segments.downloaded();
+            let (start, base) = *sample.get_or_insert((time::Instant::now(), bytes));
+            if start.elapsed() >= Duration::from_secs(60) {
+                let rate = (bytes - base) as f64 / start.elapsed().as_secs_f64();
+                println!(
+                    "elapsed={:?} delta={} rate={rate:.1} B/s",
+                    start.elapsed(),
+                    bytes - base
+                );
+                assert!((900_000.0..=1_100_000.0).contains(&rate));
+                handle.pause(t.id).unwrap();
+            }
+        }
+    }
+    handle.shutdown();
+    job.await.unwrap();
+    server.join().unwrap();
+}
