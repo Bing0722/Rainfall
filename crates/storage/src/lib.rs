@@ -46,6 +46,38 @@ const STATES: [TaskState; 10] = {
 };
 
 impl TaskRepository {
+    /// A different application used the same basename and user_version. Check
+    /// its schema read-only, before acquiring a writable SQLite connection.
+    pub fn open_directory(directory: &Path) -> Result<Self> {
+        let path = directory.join("tasks.db");
+        let isolated = directory.join("rust").join("tasks.db");
+        if isolated.try_exists()? {
+            return Self::open(&isolated);
+        }
+        if path.try_exists()? {
+            let db =
+                Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            if version > 1 {
+                return Err(StorageError::Newer);
+            }
+            if version == 1 {
+                let mut query = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
+                let names = query
+                    .query_map([], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                if names == ["segment", "task", "task_event"] {
+                    std::fs::create_dir_all(directory.join("rust"))?;
+                    return Self::open(&isolated);
+                }
+                if names != ["runtime", "segments", "tasks"] {
+                    return Err(StorageError::Invalid);
+                }
+            }
+        }
+        Self::open(&path)
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         let lock = File::options()
             .create(true)

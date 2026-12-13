@@ -21,7 +21,7 @@ Rainfall 是一个 Windows 桌面下载器：把一个 URL 变成稳定、可断
 | 包名 / crate 前缀 | `rainfall`（`rainfall_core`、`rainfall_engine` …） |
 | 可执行文件 | `rainfall.exe`（`Rainfall.exe` 由打包步骤改名） |
 | 目标平台 | Windows 10/11 x64（首要）；其他平台不保证 |
-| 数据目录 | `%APPDATA%\Rainfall`（`settings.json`、`tasks.db`、`logs\`） |
+| 数据目录 | `%APPDATA%\Rainfall`（`settings.json`、`tasks.db`、`logs\`；ADR-013 同名异构库冲突时用 `rust\tasks.db`） |
 
 ### 设计规格在哪里读
 

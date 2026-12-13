@@ -75,3 +75,48 @@ fn refuses_downgrade_and_rolls_back_migration() {
         cleanup(&path);
     }
 }
+
+#[test]
+fn isolates_known_foreign_schema_and_keeps_using_new_store() {
+    let original = path("foreign");
+    let directory = original.parent().unwrap();
+    let db = Connection::open(&original).unwrap();
+    db.execute_batch("PRAGMA user_version=1; CREATE TABLE task(id TEXT); CREATE TABLE segment(id TEXT); CREATE TABLE task_event(id TEXT); INSERT INTO task VALUES ('original');").unwrap();
+    drop(db);
+    let bytes = std::fs::read(&original).unwrap();
+    let mut store = TaskRepository::open_directory(directory).unwrap();
+    let task = TaskRecord::queued(1, 0, String::new(), String::new(), "new".into());
+    store.save(std::slice::from_ref(&task)).unwrap();
+    drop(store);
+    assert_eq!(bytes, std::fs::read(&original).unwrap());
+    assert!(!original.with_extension("db.lock").exists());
+    std::fs::remove_file(&original).unwrap();
+    let store = TaskRepository::open_directory(directory).unwrap();
+    assert_eq!(store.load().unwrap(), [task]);
+    drop(store);
+    cleanup(&directory.join("rust/tasks.db"));
+    std::fs::remove_dir(directory).unwrap();
+}
+
+#[test]
+fn unknown_or_newer_database_is_not_bypassed() {
+    for version in [1, 2] {
+        let original = path("unknown");
+        let directory = original.parent().unwrap();
+        Connection::open(&original)
+            .unwrap()
+            .execute_batch(&format!(
+                "PRAGMA user_version={version};CREATE TABLE unrelated(id);"
+            ))
+            .unwrap();
+        let result = TaskRepository::open_directory(directory);
+        if version == 2 {
+            assert!(matches!(result, Err(StorageError::Newer)))
+        } else {
+            assert!(matches!(result, Err(StorageError::Invalid)))
+        }
+        assert!(!directory.join("rust").exists());
+        std::fs::remove_file(&original).unwrap();
+        std::fs::remove_dir(directory).unwrap();
+    }
+}

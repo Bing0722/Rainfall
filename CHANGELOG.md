@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-13
+
+- fix(storage): 隔离同名异构任务库以恢复正常启动
+
+变更文件：新增 0、修改 10、删除 0
+
+- 修改 `AGENTS.md`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/storage/src/lib.rs`
+- 修改 `crates/storage/src/tests.rs`
+- 修改 `"docs/03-\351\242\206\345\237\237\346\250\241\345\236\213.md"`
+- 修改 `"docs/07-\350\256\276\350\256\241\345\206\263\347\255\226.md"`
+- 修改 `src/lib.rs`
+
 ## [0.6.0] - 2026-12-13
 
 - feat(ui): 完成阶段一单流下载闭环

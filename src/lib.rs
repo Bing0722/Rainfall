@@ -29,7 +29,7 @@ pub fn start(directory: Option<PathBuf>) -> (Session, Controller, Feed) {
     rainfall_app::start(move || {
         let directory = directory.ok_or(Fault::Storage)?;
         std::fs::create_dir_all(&directory).map_err(|_| Fault::Storage)?;
-        TaskRepository::open(&directory.join("tasks.db"))
+        TaskRepository::open_directory(&directory)
             .map(Repository)
             .map_err(fault)
     })
