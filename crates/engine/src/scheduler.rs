@@ -1,0 +1,574 @@
+//! One scheduler owns all transitions and the store. Workers may only return
+//! observations for the run they were given. A stop never aborts an active write.
+use crate::{
+    SegmentPlanner,
+    target::{self, TargetError},
+    transfer::{FullResponse, HttpClient, Resume, TransferError, TransferReport},
+    writer::{Position, Run, WriteError},
+};
+use TaskState::*;
+use rainfall_domain::{SegmentMap, TaskStateMachine};
+pub use rainfall_domain::{TaskRecord, TaskState};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs::File,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use thiserror::Error;
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    task::{self, JoinSet},
+    time,
+};
+
+#[derive(Debug, Clone, Copy, Error, PartialEq, Eq)]
+pub enum Fault {
+    #[error("storage operation failed")]
+    Storage,
+    #[error("database requires a newer version")]
+    Newer,
+    #[error("migration failed")]
+    Migration,
+    #[error("database is busy")]
+    Busy,
+    #[error("worker unavailable")]
+    Worker,
+    #[error("invalid download request")]
+    Invalid,
+    #[error("queue is full")]
+    Full,
+}
+
+pub trait TaskStore: Send + 'static {
+    fn load(&mut self) -> Result<Vec<TaskRecord>, Fault>;
+    fn save(&mut self, tasks: &[TaskRecord]) -> Result<(), Fault>;
+    fn clean_exit(&mut self, now: i64) -> Result<(), Fault>;
+}
+
+#[derive(Debug, Clone)]
+pub struct Spec {
+    pub url: String,
+    pub directory: String,
+    pub name: String,
+    pub immediate: bool,
+}
+
+impl Spec {
+    pub fn valid(&self) -> bool {
+        std::path::Path::new(&self.directory).is_absolute()
+            && reqwest::Url::parse(&self.url).is_ok_and(|url| {
+                matches!(url.scheme(), "http" | "https")
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.has_host()
+            })
+    }
+}
+
+#[derive(Debug)]
+enum Command {
+    Create(Spec),
+    Resume(i64, bool),
+}
+
+#[derive(Debug)]
+pub enum Event {
+    Loaded(Vec<TaskRecord>),
+    Created(TaskRecord),
+    Changed(TaskRecord),
+    Error(Fault),
+}
+
+#[derive(Clone)]
+pub struct Handle {
+    commands: mpsc::Sender<Command>,
+    pause: mpsc::Sender<i64>,
+    quit: watch::Sender<bool>,
+}
+
+fn send<T>(tx: &mpsc::Sender<T>, cmd: T) -> Result<(), Fault> {
+    tx.try_send(cmd).map_err(|e| match e {
+        mpsc::error::TrySendError::Full(_) => Fault::Full,
+        mpsc::error::TrySendError::Closed(_) => Fault::Worker,
+    })
+}
+
+impl Handle {
+    pub fn create(&self, spec: Spec) -> Result<(), Fault> {
+        if !spec.valid() {
+            return Err(Fault::Invalid);
+        }
+        send(&self.commands, Command::Create(spec))
+    }
+    pub fn pause(&self, id: i64) -> Result<(), Fault> {
+        send(&self.pause, id)
+    }
+    pub fn resume(&self, id: i64, restart: bool) -> Result<(), Fault> {
+        send(&self.commands, Command::Resume(id, restart))
+    }
+    pub fn shutdown(&self) {
+        self.quit.send_replace(true);
+    }
+}
+
+pub struct Inbox {
+    commands: mpsc::Receiver<Command>,
+    pause: mpsc::Receiver<i64>,
+    quit: watch::Receiver<bool>,
+    events: mpsc::UnboundedSender<Event>,
+}
+
+pub fn channels() -> (Handle, Inbox, mpsc::UnboundedReceiver<Event>) {
+    let (commands, rx) = mpsc::channel(64);
+    let (pause, control) = mpsc::channel(32);
+    let (quit, shutdown) = watch::channel(false);
+    let (events, out) = mpsc::unbounded_channel();
+    (
+        Handle {
+            commands,
+            pause,
+            quit,
+        },
+        Inbox {
+            commands: rx,
+            pause: control,
+            quit: shutdown,
+            events,
+        },
+        out,
+    )
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+fn transition(t: &mut TaskRecord, to: TaskState) {
+    if TaskStateMachine::can_transition(t.state, to) {
+        t.state = to;
+    } else {
+        debug_assert!(false, "invalid transition {:?} -> {to:?}", t.state);
+        eprintln!("invalid transition {:?} -> {to:?}", t.state);
+    }
+}
+
+fn stamp(t: &mut TaskRecord) {
+    t.sequence += 1;
+    t.updated_at = now();
+}
+
+pub fn requires_restart(t: &TaskRecord) -> bool {
+    t.path.is_some()
+        && (t.validator.is_none()
+            || t.final_url.is_none()
+            || t.segments
+                .total()
+                .is_none_or(|n| n <= t.segments.downloaded())
+            || matches!(t.error.as_deref(), Some("changed" | "restart")))
+}
+
+struct Active {
+    stop: Option<oneshot::Sender<()>>,
+    progress: Option<watch::Receiver<Option<Position>>>,
+    last: u64,
+    dirty: bool,
+}
+
+enum Fact {
+    Ready(Box<(TaskRecord, File, FullResponse)>),
+    Drained(TransferReport),
+    Failed(&'static str),
+    Interrupted,
+}
+
+struct Scheduler<S> {
+    store: S,
+    inbox: Inbox,
+    tasks: BTreeMap<i64, TaskRecord>,
+    active: HashMap<i64, Active>,
+    workers: JoinSet<(Run, Fact)>,
+    client: Arc<HttpClient>,
+}
+
+impl Inbox {
+    /// Run on the dedicated scheduler thread, never on the GPUI executor.
+    pub async fn run(self, store: Result<impl TaskStore, Fault>) {
+        let events = self.events.clone();
+        let result = async {
+            let mut scheduler = Scheduler {
+                store: store?,
+                inbox: self,
+                tasks: BTreeMap::new(),
+                active: HashMap::new(),
+                workers: JoinSet::new(),
+                client: Arc::new(HttpClient::new().map_err(|_| Fault::Worker)?),
+            };
+            scheduler.restore()?;
+            scheduler.drive().await
+        }
+        .await;
+        if let Err(error) = result {
+            let _ = events.send(Event::Error(error));
+        }
+    }
+}
+
+impl<S: TaskStore> Scheduler<S> {
+    fn restore(&mut self) -> Result<(), Fault> {
+        let mut changed = Vec::new();
+        for mut t in self.store.load()? {
+            if matches!(t.state, Probing | Downloading) {
+                transition(&mut t, Pausing)
+            }
+            if t.state == Pausing {
+                transition(&mut t, Paused);
+                stamp(&mut t);
+                changed.push(t.clone());
+            }
+            self.tasks.insert(t.id, t);
+        }
+        if !changed.is_empty() {
+            self.store.save(&changed)?
+        }
+        let _ = self
+            .inbox
+            .events
+            .send(Event::Loaded(self.tasks.values().cloned().collect()));
+        Ok(())
+    }
+
+    fn commit(&mut self, mut t: TaskRecord, created: bool) -> Result<(), Fault> {
+        stamp(&mut t);
+        self.store.save(std::slice::from_ref(&t))?;
+        if let Some(active) = self.active.get_mut(&t.id) {
+            active.dirty = false;
+        }
+        self.tasks.insert(t.id, t.clone());
+        let _ = self.inbox.events.send(if created {
+            Event::Created(t)
+        } else {
+            Event::Changed(t)
+        });
+        Ok(())
+    }
+
+    fn command(&mut self, cmd: Command) -> Result<(), Fault> {
+        match cmd {
+            Command::Create(spec) => {
+                let id = self.tasks.last_key_value().map_or(1, |(&id, _)| id + 1);
+                let mut t = TaskRecord::queued(id, now(), spec.url, spec.directory, spec.name);
+                if !spec.immediate {
+                    transition(&mut t, Paused)
+                }
+                self.commit(t, true)
+            }
+            Command::Resume(id, restart) => {
+                let Some(mut t) = self.tasks.get(&id).cloned() else {
+                    return Ok(());
+                };
+                if !matches!(t.state, Paused | Failed) {
+                    return Ok(());
+                }
+                if requires_restart(&t) && !restart {
+                    let _ = self.inbox.events.send(Event::Error(Fault::Invalid));
+                    return Ok(());
+                }
+                if restart {
+                    t.generation += 1;
+                    t.path = None;
+                    t.identity = None;
+                    t.final_url = None;
+                    t.validator = None;
+                    t.segments = SegmentMap::unknown();
+                }
+                t.error = None;
+                transition(&mut t, Queued);
+                self.commit(t, false)
+            }
+        }
+    }
+
+    fn pause(&mut self, id: i64) -> Result<(), Fault> {
+        let Some(mut t) = self.tasks.get(&id).cloned() else {
+            return Ok(());
+        };
+        match t.state {
+            Queued | WaitingRetry => transition(&mut t, Paused),
+            Downloading | Probing => {
+                transition(&mut t, Pausing);
+                if let Some(stop) = self.active.get_mut(&id).and_then(|a| a.stop.take()) {
+                    let _ = stop.send(());
+                }
+            }
+            _ => return Ok(()),
+        }
+        self.commit(t, false)
+    }
+
+    fn schedule(&mut self) -> Result<(), Fault> {
+        while self.active.len() < 3 {
+            let Some(mut t) = self
+                .tasks
+                .values()
+                .filter(|t| t.state == Queued)
+                .min_by_key(|t| (t.created_at, t.id))
+                .cloned()
+            else {
+                break;
+            };
+            t.generation += 1;
+            transition(&mut t, Probing);
+            self.commit(t.clone(), false)?;
+            let run = Run {
+                task_id: t.id,
+                generation: t.generation,
+            };
+            let (stop, rx) = oneshot::channel();
+            self.active.insert(
+                t.id,
+                Active {
+                    stop: Some(stop),
+                    progress: None,
+                    last: 0,
+                    dirty: false,
+                },
+            );
+            let client = self.client.clone();
+            self.workers
+                .spawn(async move { (run, prepare(client, t, rx).await) });
+        }
+        Ok(())
+    }
+
+    fn observe(&mut self, flush: bool) -> Result<(), Fault> {
+        let mut batch = Vec::new();
+        for (&id, active) in &mut self.active {
+            let t = self.tasks.get_mut(&id).ok_or(Fault::Worker)?;
+            if let Some(rx) = &mut active.progress
+                && let Some(pos) = *rx.borrow_and_update()
+                && pos.run.task_id == id
+                && pos.run.generation == t.generation
+                && pos.sequence > active.last
+            {
+                t.segments
+                    .acknowledge(0, pos.offset)
+                    .map_err(|_| Fault::Worker)?;
+                stamp(t);
+                active.last = pos.sequence;
+                active.dirty = true;
+                let _ = self.inbox.events.send(Event::Changed(t.clone()));
+            }
+            if flush && active.dirty {
+                active.dirty = false;
+                batch.push(t.clone());
+            }
+        }
+        if !batch.is_empty() {
+            self.store.save(&batch)?
+        }
+        Ok(())
+    }
+
+    async fn fact(&mut self, run: Run, fact: Fact) -> Result<(), Fault> {
+        let id = run.task_id;
+        let Some(mut t) = self
+            .tasks
+            .get(&id)
+            .filter(|t| t.generation == run.generation)
+            .cloned()
+        else {
+            return Ok(());
+        };
+        self.active.remove(&id);
+        let stopping = t.state == Pausing;
+        let mut error = None;
+        match fact {
+            Fact::Ready(prepared) => {
+                let (info, file, response) = *prepared;
+                t.path = info.path;
+                t.name = info.name;
+                t.identity = info.identity;
+                t.final_url = info.final_url;
+                t.segments = info.segments;
+                t.validator = info.validator;
+                if !stopping {
+                    transition(&mut t, Downloading);
+                    self.commit(t, false)?;
+                    let (stop, rx) = oneshot::channel();
+                    let (tx, progress) = watch::channel(None);
+                    self.active.insert(
+                        id,
+                        Active {
+                            stop: Some(stop),
+                            progress: Some(progress),
+                            last: 0,
+                            dirty: false,
+                        },
+                    );
+                    self.workers.spawn(async move {
+                        let result = response
+                            .save_controlled(run, file, rx, |pos| {
+                                tx.send_replace(Some(pos));
+                            })
+                            .await;
+                        (
+                            run,
+                            match result {
+                                Ok(report) => Fact::Drained(report),
+                                Err(e) => Fact::Failed(reason(&e)),
+                            },
+                        )
+                    });
+                    return Ok(());
+                }
+            }
+            Fact::Drained(report) => {
+                t.segments = report.segments;
+                match report.outcome {
+                    Err(TransferError::Interrupted) if stopping => {}
+                    Err(e) => error = Some(reason(&e)),
+                    Ok(()) => {
+                        let copy = t.clone();
+                        if task::spawn_blocking(move || target::verify(&copy))
+                            .await
+                            .map_err(|_| Fault::Worker)?
+                            .is_err()
+                        {
+                            error = Some("changed")
+                        }
+                    }
+                }
+            }
+            Fact::Failed(code) => error = Some(code),
+            Fact::Interrupted => {}
+        }
+        t.error = error.map(str::to_owned);
+        transition(
+            &mut t,
+            if error.is_some() {
+                Failed
+            } else if stopping {
+                Paused
+            } else {
+                Completed
+            },
+        );
+        self.commit(t, false)
+    }
+
+    async fn drive(&mut self) -> Result<(), Fault> {
+        let mut tick = time::interval(Duration::from_millis(100));
+        tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+        let mut saved = time::Instant::now();
+        let mut closing = false;
+        loop {
+            if !closing {
+                self.schedule()?
+            } else if self.active.is_empty() {
+                return self.store.clean_exit(now());
+            }
+            tokio::select! {
+                biased;
+                _=self.inbox.quit.changed(),if !closing=>{
+                    closing=true;
+                    for id in self.active.keys().copied().collect::<Vec<_>>(){self.pause(id)?}
+                }
+                Some(id)=self.inbox.pause.recv(),if !closing=>self.pause(id)?,
+                Some(result)=self.workers.join_next(),if !self.workers.is_empty()=>{
+                    let (run,fact)=result.map_err(|_|Fault::Worker)?;
+                    self.fact(run,fact).await?;
+                }
+                _=tick.tick()=>{
+                    let flush=saved.elapsed()>=Duration::from_secs(2);
+                    self.observe(flush)?;
+                    if flush{saved=time::Instant::now();}
+                }
+                Some(cmd)=self.inbox.commands.recv(),if !closing=>self.command(cmd)?,
+            }
+        }
+    }
+}
+
+fn reason(error: &TransferError) -> &'static str {
+    match error {
+        TransferError::Restart => "restart",
+        TransferError::Write(WriteError::NoSpace) => "space",
+        TransferError::Write(_) => "disk",
+        TransferError::Status(s) => match s.as_u16() {
+            401 | 403 => "auth",
+            404 | 410 => "missing",
+            407 => "proxy",
+            _ => "http",
+        },
+        TransferError::Timeout => "timeout",
+        _ => "network",
+    }
+}
+
+async fn prepare(client: Arc<HttpClient>, mut t: TaskRecord, stop: oneshot::Receiver<()>) -> Fact {
+    let resume = if t.path.is_some() {
+        match (
+            t.final_url.as_deref(),
+            t.validator.as_deref(),
+            t.segments.total(),
+        ) {
+            (Some(final_url), Some(validator), Some(total)) => Some(Resume {
+                final_url,
+                validator,
+                total,
+                offset: t.segments.downloaded(),
+            }),
+            _ => return Fact::Failed("restart"),
+        }
+    } else {
+        None
+    };
+    let response = tokio::select! {
+        biased;
+        _=stop=>return Fact::Interrupted,
+        result=client.open_single(&t.url,resume)=>match result{Ok(response)=>response,Err(e)=>return Fact::Failed(reason(&e))},
+    };
+    let tail = response
+        .final_url()
+        .path()
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let disposition = response
+        .headers()
+        .get(reqwest::header::CONTENT_DISPOSITION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    t.final_url = Some(response.final_url().to_string());
+    t.validator = response.validator().map(str::to_owned);
+    if t.path.is_none() {
+        let Ok(map) = SegmentPlanner::default().plan(response.total(), false, false) else {
+            return Fact::Failed("http");
+        };
+        t.segments = map;
+    }
+    match task::spawn_blocking(move || {
+        let file = if t.path.is_some() {
+            target::reopen(&t)
+        } else {
+            target::reserve(&mut t, &disposition, &tail)
+        };
+        file.map(|file| (t, file))
+    })
+    .await
+    {
+        Ok(Ok((task, file))) => Fact::Ready(Box::new((task, file, response))),
+        Ok(Err(TargetError::Changed)) => Fact::Failed("changed"),
+        Ok(Err(TargetError::NoSpace)) => Fact::Failed("space"),
+        _ => Fact::Failed("disk"),
+    }
+}
+
+#[cfg(test)]
+mod tests;

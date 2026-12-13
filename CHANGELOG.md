@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.5.13] - 2026-12-13
+
+- feat(engine): 调度单流任务并在排空落库后确认暂停
+
+变更文件：新增 2、修改 6、删除 0
+
+- 新增 `crates/engine/src/scheduler.rs`
+- 新增 `crates/engine/src/scheduler/tests.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/engine/src/lib.rs`
+- 修改 `"docs/02-\346\200\273\344\275\223\346\236\266\346\236\204.md"`
+
 ## [0.5.12] - 2026-12-13
 
 - feat(engine): 独占创建并核验 Windows 下载目标
