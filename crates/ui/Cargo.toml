@@ -10,3 +10,10 @@ workspace = true
 [dependencies]
 rainfall_app.workspace = true
 gpui-kit.workspace = true
+
+[features]
+desktop-test = ["rainfall_app/desktop-test"]
+
+[[example]]
+name = "desktop_soak"
+required-features = ["desktop-test"]

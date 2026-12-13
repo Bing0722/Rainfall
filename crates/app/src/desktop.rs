@@ -249,3 +249,59 @@ fn restored_window_gets_latest_generation_before_deltas() {
     assert!(matches!(&initial[..],[Update::Loaded(rows)] if rows[0].downloaded()==45));
     assert!(matches!(&snapshot.snapshot()[..],[Update::Loaded(rows)] if rows[0].downloaded()==85));
 }
+
+/// Synthetic display events only. There is no scheduler or repository behind this controller.
+#[cfg(feature = "desktop-test")]
+pub fn fixture() -> (Controller, Feed) {
+    let (handle, _, _) = scheduler::channels();
+    let (tx, events) = queue::unbounded_channel();
+    std::thread::spawn(move || {
+        let mut rows: Vec<_> = (1..=1020)
+            .map(|id| {
+                let mut t = TaskRecord::queued(
+                    id,
+                    id,
+                    String::new(),
+                    String::new(),
+                    format!("Rainfall-{id:04}.bin"),
+                );
+                t.state = if id <= 20 { Downloading } else { Completed };
+                t.segments = rainfall_engine::SegmentPlanner::default()
+                    .plan(Some(1_000_000_000), false, false)
+                    .unwrap();
+                if id > 20 {
+                    t.segments.acknowledge(0, 1_000_000_000).unwrap()
+                }
+                t
+            })
+            .collect();
+        if tx.send(Event::Loaded(rows.clone())).is_err() {
+            return;
+        }
+        loop {
+            std::thread::sleep(Duration::from_millis(100));
+            if tx.is_closed() {
+                return;
+            }
+            for t in &mut rows[..20] {
+                t.sequence += 1;
+                t.segments
+                    .acknowledge(0, (t.sequence * 2500).min(1_000_000_000))
+                    .unwrap();
+                if tx.send(Event::Changed(t.clone())).is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    (
+        Controller {
+            handle,
+            downloads: String::new(),
+        },
+        Feed {
+            events,
+            samples: HashMap::new(),
+        },
+    )
+}

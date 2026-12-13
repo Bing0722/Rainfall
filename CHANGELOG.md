@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [0.6.9] - 2026-12-13
+
+- test(ui): 采样千行滚动时的桌面资源占用
+
+变更文件：新增 3、修改 9、删除 0
+
+- 新增 `crates/ui/examples/desktop_soak.rs`
+- 新增 `crates/ui/src/soak.rs`
+- 新增 `scripts/desktop-soak.ps1`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/Cargo.toml`
+- 修改 `crates/app/src/desktop.rs`
+- 修改 `crates/ui/Cargo.toml`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `"docs/06-\345\267\245\347\250\213\344\270\216\344\272\244\344\273\230.md"`
+
 ## [0.6.8] - 2026-12-13
 
 - feat(app): 通过 Windows 托盘还原下载快照

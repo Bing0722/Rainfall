@@ -40,7 +40,18 @@ gpui_kit::actions!(
     ]
 );
 
+#[cfg(feature = "desktop-test")]
+mod soak;
+#[cfg(feature = "desktop-test")]
+pub fn run_soak(seconds: u64) {
+    let (controller, feed) = rainfall_app::desktop::fixture();
+    launch(controller, feed, Some(seconds))
+}
+
 pub fn run(controller: Controller, feed: Feed) {
+    launch(controller, feed, None)
+}
+fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>) {
     gpui_kit::application()
         .with_assets(assets::AllAssets)
         .run(move |cx| {
@@ -73,6 +84,8 @@ pub fn run(controller: Controller, feed: Feed) {
             }
             cx.spawn(async move |cx| {
                 let mut current: Option<(AnyWindowHandle, Entity<Shell>)> = None;
+                #[cfg(feature = "desktop-test")]
+                let mut probe = _seconds.map(soak::Probe::new);
                 let mut action = Action::Show;
                 loop {
                     match action {
@@ -129,6 +142,13 @@ pub fn run(controller: Controller, feed: Feed) {
                                 current = None
                             }
                         }
+                    }
+                    #[cfg(feature = "desktop-test")]
+                    if let Some(probe) = &mut probe
+                        && let Some(next) = probe.step(&current, cx)
+                    {
+                        action = next;
+                        continue;
                     }
                     action = desktop
                         .next_action(
