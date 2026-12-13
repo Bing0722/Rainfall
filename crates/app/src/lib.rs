@@ -131,6 +131,9 @@ impl Row {
             &self.record.name
         }
     }
+    pub fn url(&self) -> &str {
+        &self.record.url
+    }
     pub fn path(&self) -> &str {
         self.record
             .path

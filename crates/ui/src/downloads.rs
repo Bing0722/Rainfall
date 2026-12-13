@@ -413,7 +413,43 @@ pub(super) fn select(
 }
 
 impl Shell {
-    fn selected(&self, cx: &App) -> Option<Row> {
+    pub(super) fn focus_downloads(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if w.has_active_dialog(cx) {
+            return;
+        }
+        self.pages.current = 0;
+        self.table.update(cx, |table, cx| {
+            if table.selected_row().is_none() && table.delegate().list.count() > 0 {
+                table.set_selected_row(0, cx);
+                table.scroll_to_row(0, cx);
+            }
+            table.focus_handle(cx).focus(w, cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn batch(&mut self, pause: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.ready || self.pages.current != 0 || w.has_active_dialog(cx) {
+            return;
+        }
+        let list = &self.table.read(cx).delegate().list;
+        for row in (0..list.count()).filter_map(|i| list.row(i)) {
+            let result = if pause && row.can_pause() {
+                self.controller.pause(row.id())
+            } else if !pause && row.state() == TaskState::Paused && !row.needs_restart() {
+                self.controller.resume(row.id(), false)
+            } else {
+                continue;
+            };
+            if let Err(e) = result {
+                self.fault = Some(e);
+                break;
+            }
+        }
+        cx.notify()
+    }
+
+    pub(super) fn selected(&self, cx: &App) -> Option<Row> {
         let table = self.table.read(cx);
         table.delegate().list.row(table.selected_row()?).cloned()
     }

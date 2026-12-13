@@ -26,6 +26,10 @@ use gpui_kit::{
 gpui_kit::actions!(
     rainfall,
     [
+        FocusDownloads,
+        PauseVisible,
+        ResumeVisible,
+        CopyAddress,
         QuitApplication,
         NewDownload,
         Find,
@@ -59,6 +63,10 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>) {
             component::set_locale("zh-CN");
             cx.on_action(|_: &QuitApplication, cx| cx.quit());
             cx.bind_keys([
+                KeyBinding::new("f6", FocusDownloads, Some("Rainfall")),
+                KeyBinding::new("ctrl-shift-p", PauseVisible, Some("Rainfall")),
+                KeyBinding::new("f5", ResumeVisible, Some("Rainfall")),
+                KeyBinding::new("ctrl-c", CopyAddress, Some("DataTable")),
                 KeyBinding::new("ctrl-q", QuitApplication, None),
                 KeyBinding::new("ctrl-n", NewDownload, Some("Rainfall")),
                 KeyBinding::new("ctrl-f", Find, Some("Rainfall")),
@@ -184,7 +192,10 @@ impl Shell {
         });
         cx.subscribe(&table, |_, _, _: &TableEvent, cx| cx.notify())
             .detach();
-        cx.subscribe(&search, |this, input, event, cx| {
+        cx.subscribe_in(&search, window, |this, input, event, w, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.focus_downloads(w, cx);
+            }
             if matches!(event, InputEvent::Change) {
                 let query = input.read(cx).value();
                 this.pages.current = 0;
@@ -243,6 +254,14 @@ impl Render for Shell {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_sm()
+            .on_action(cx.listener(|this, _: &FocusDownloads, w, cx| this.focus_downloads(w, cx)))
+            .on_action(cx.listener(|this, _: &PauseVisible, w, cx| this.batch(true, w, cx)))
+            .on_action(cx.listener(|this, _: &ResumeVisible, w, cx| this.batch(false, w, cx)))
+            .on_action(cx.listener(|this, _: &CopyAddress, _, cx| {
+                if let Some(row) = this.selected(cx) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(row.url().to_owned()))
+                }
+            }))
             .on_action(cx.listener(Self::clear))
             .on_action(cx.listener(Self::toggle_details))
             .on_action(cx.listener(|this, _: &ToggleTransfer, w, cx| this.toggle(w, cx)))

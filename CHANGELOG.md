@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [0.6.10] - 2026-12-13
+
+- feat(ui): 补齐下载列表键盘导航与可见行批量快捷键
+
+变更文件：新增 0、修改 12、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/lib.rs`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/draft.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/pages.rs`
+- 修改 `"docs/05-\347\225\214\351\235\242\350\256\276\350\256\241.md"`
+- 修改 `"docs/06-\345\267\245\347\250\213\344\270\216\344\272\244\344\273\230.md"`
+
 ## [0.6.9] - 2026-12-13
 
 - test(ui): 采样千行滚动时的桌面资源占用

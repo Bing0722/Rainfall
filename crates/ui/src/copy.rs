@@ -17,13 +17,17 @@ pub fn no_samples(range: usize) -> String {
     format!("最近 {} 没有下载数据", RANGES[range])
 }
 pub const SHORTCUTS: &str = "快捷键";
-pub const KEYS: [(&str, &str); 7] = [
+pub const KEYS: [(&str, &str); 11] = [
     ("切换页面", "Ctrl+1 / 2 / 3"),
     ("上一页 / 下一页", "Ctrl+Shift+Tab / Ctrl+Tab"),
     (NEW, "Ctrl+N"),
     (SEARCH, "Ctrl+F"),
     ("切换详情窗格", "Ctrl+I"),
     ("设置", "Ctrl+,"),
+    ("聚焦下载列表", "F6"),
+    ("暂停可见任务", "Ctrl+Shift+P"),
+    ("继续可续传的暂停任务", "F5"),
+    ("复制链接", "Ctrl+C"),
     (EXIT, "Ctrl+Q"),
 ];
 

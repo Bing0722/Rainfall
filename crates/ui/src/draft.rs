@@ -28,7 +28,13 @@ impl Draft {
             error: Rc::default(),
         };
         for input in [&fields.url, &fields.directory, &fields.name] {
-            cx.subscribe_in(input, w, |this, _, event: &InputEvent, w, _| {
+            cx.subscribe_in(input, w, |this, _, event: &InputEvent, w, cx| {
+                if matches!(event, InputEvent::PressEnter { .. })
+                    && w.has_active_dialog(cx)
+                    && has_http_host(&this.draft.url.read(cx).value())
+                {
+                    this.draft.submit(w, cx)
+                }
                 if matches!(event, InputEvent::Change) {
                     this.draft.error.set(None);
                     w.refresh();

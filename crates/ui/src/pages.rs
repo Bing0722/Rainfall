@@ -81,6 +81,7 @@ impl Shell {
         let row = |label: &'static str| {
             h_flex()
                 .h_12()
+                .flex_shrink_0()
                 .justify_between()
                 .border_b_1()
                 .border_color(border)
@@ -120,6 +121,9 @@ impl Shell {
             .child(
                 v_flex()
                     .flex_1()
+                    .id("settings-content")
+                    .h_full()
+                    .overflow_y_scroll()
                     .max_w(rems(48.))
                     .p_6()
                     .gap_2()
