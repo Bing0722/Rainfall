@@ -6,12 +6,12 @@ Windows 桌面下载器，使用 Rust + [`gpui-kit`](https://gpui-kit.com) 编�
 
 ## 状态
 
-早期阶段：仓库目前只有工程约定与发布流程（`AGENTS.md`、`docs/`、`scripts/`）。代码骨架将在下一步建立。
+已完成设计规格评审稿：[`docs/01`](docs/01-技术栈.md) 技术选型、[`docs/02`](docs/02-总体架构.md) 依赖与消息、[`docs/03`](docs/03-领域模型.md) 状态机与持久化、[`docs/04`](docs/04-下载引擎.md) 下载引擎、[`docs/05`](docs/05-界面设计.md) 界面、[`docs/06`](docs/06-工程与交付.md) 验收。尚未创建 Cargo 工作区，下一步是搭骨架并跑通单流闭环。
 
 ## 开工前
 
-1. 读 [`AGENTS.md`](AGENTS.md)——这是本仓库对编码代理的唯一约定入口。
-2. 读 [`docs/README.md`](docs/README.md)——了解权威设计规格在哪里、哪些沿用、哪些替换。
+1. 读 [`AGENTS.md`](AGENTS.md)——本仓库对编码代理的唯一约定入口（分层、引擎铁律、编码规范、Git 流程）。
+2. 读 [`docs/README.md`](docs/README.md)——设计索引与文档同步规则。
 3. 安装提交钩子（一次即可）：
 
    ```powershell
@@ -34,7 +34,7 @@ Windows 桌面下载器，使用 Rust + [`gpui-kit`](https://gpui-kit.com) 编�
 AGENTS.md     编码代理约定（分层、引擎铁律、编码规范、Git 流程）
 VERSION       版本号唯一来源
 CHANGELOG.md  发布记录（脚本自动写入）
-docs/         Rust 版的架构与工程文档
+docs/         01–06 设计与工程规格
 scripts/      release.ps1 / install-hooks.ps1
 .githooks/    提交守卫（要求版本号随改动升级）
 ```
