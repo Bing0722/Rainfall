@@ -15,31 +15,5 @@ if [ -z "$staged" ]; then
   exit 0
 fi
 
-# 只改这些文件时不要求升版本（它们本身就是版本与记录的载体）
-others=$(printf '%s\n' "$staged" | grep -v -E '^(VERSION|CHANGELOG\.md|Cargo\.toml|Cargo\.lock)$' || true)
-if [ -z "$others" ]; then
-  exit 0
-fi
-
-if git rev-parse --verify HEAD >/dev/null 2>&1; then
-  if git diff --cached --quiet -- VERSION; then
-    echo "" >&2
-    echo "[hook] 拒绝提交：改动未包含版本号升级。" >&2
-    echo "       本项目要求每次改动都升版本并自动提交，请改用：" >&2
-    echo "         scripts\\release.cmd -Message \"<type>(<scope>): <说明>\"" >&2
-    echo "       规则见 AGENTS.md 第 7 节。" >&2
-    echo "" >&2
-    exit 1
-  fi
-else
-  if ! printf '%s\n' "$staged" | grep -qx 'VERSION'; then
-    echo "[hook] 拒绝提交：首次提交必须包含 VERSION 文件。改用 scripts\\release.cmd。" >&2
-    exit 1
-  fi
-fi
-
-if ! printf '%s\n' "$staged" | grep -qx 'CHANGELOG\.md'; then
-  echo "[hook] 提醒：本次提交未更新 CHANGELOG.md（release 脚本会自动写入）。" >&2
-fi
-
-exit 0
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-staged-version.ps1
+exit $?

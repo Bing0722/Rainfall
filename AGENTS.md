@@ -47,7 +47,7 @@ Rainfall 是一个 Windows 桌面下载器：把一个 URL 变成稳定、可断
 
 | 边界 | 选定 | 依据与复审条件 |
 | --- | --- | --- |
-| 工具链 | Rust stable、Edition 2024、MSVC x64、Cargo workspace | 共用 `workspace.package` 与依赖表；应用提交 `Cargo.lock` |
+| 工具链 | Rust stable、Edition 2024、MSVC x64、Cargo workspace | 根包与六个库共用 `workspace.package` 与依赖表；应用提交 `Cargo.lock` |
 | 桌面 | `gpui-kit` 0.13 | 唯一 GUI 入口；表格复用选择、焦点与虚拟化，只定制进度单元格 |
 | 网络 | Tokio 多线程运行时 + `reqwest` 异步客户端，Windows 优先 native-tls | 关闭自动解压、隐式重试与自动跳转；TLS 与代理以锁定版本复核 |
 | 磁盘 | 标准库文件 + 有界阻塞工作队列 | 每任务一个逻辑写入者，串行定位与写入 |
@@ -78,7 +78,7 @@ Rainfall/
 ├─ VERSION                 版本号唯一来源（见 §7）
 ├─ CHANGELOG.md            发布记录（由脚本写入）
 ├─ AGENTS.md               本文件
-├─ docs/                   01–06 设计与工程规格
+├─ docs/                   01–07 设计与工程规格
 ├─ crates/
 │  ├─ core/                rainfall_core      值类型、路径与命名、格式化、错误码
 │  ├─ domain/              rainfall_domain    任务、分段、状态机、快照
@@ -288,10 +288,11 @@ version.workspace = true    # 各 crate 一律这样写，不要各自硬编码�
 | 改动性质 | 版本动作 | 例子 |
 | --- | --- | --- |
 | 小优化、修 bug、文案/样式微调、重构不改行为、文档 | `patch` | 0.1.0 → 0.1.1 |
-| 新功能、新组件、新能力（向后兼容） | `minor` | 0.1.1 → 0.2.0 |
-| 破坏性变更（数据库 schema 不兼容、配置格式变更、公共接口移除） | `major` | 0.2.0 → 1.0.0 |
+| 日常新功能、新组件、新能力 | `patch`（默认） | 0.5.1 → 0.5.2 |
+| 大更新、较大的功能里程碑 | 显式 `minor` | 0.5.9 → 0.6.0 |
+| 稳定版发布 | 显式 `major` | 0.6.9 → 1.0.0 |
 
-- 0.x 阶段：`minor` 用于功能性里程碑，`major` 留给 V1.0 的正式发布与真正的破坏性变更。
+- 采用产品发布版本策略（ADR-012），不按提交类型自动推断兼容性；`!` 只标记破坏性变化，不触发大版本升级。稳定版发布以用户明确指示为准。
 - 预发布用 `-alpha.1` / `-beta.2` 后缀（`VERSION` 支持，脚本只在需要时使用）。
 - 一个提交只升一次版本号；不要把多个不相关目的塞进同一次发布。
 
@@ -301,20 +302,20 @@ version.workspace = true    # 各 crate 一律这样写，不要各自硬编码�
 # 小优化 / 修复
 .\scripts\release.cmd -Bump patch -Message "fix(engine): 修正段写入后进度未校验短写"
 
-# 新功能
+# 大更新（明确的功能里程碑）
 .\scripts\release.cmd -Bump minor -Message "feat(engine): 支持 6 段并发与段级续传"
 
-# 破坏性变更
-.\scripts\release.cmd -Bump major -Message "feat(storage)!: 任务库 schema 改为 v2"
+# 稳定版发布
+.\scripts\release.cmd -Bump major -Message "feat(release): 发布首个稳定版"
 
 # 只看计划，不落盘
 .\scripts\release.cmd -Bump patch -Message "docs: ..." -DryRun
 ```
 
-脚本行为：读取 `VERSION` → 计算新版本 → 同步 `Cargo.toml` → 在 `CHANGELOG.md` 顶部插入本次条目（含变更文件清单）→ 暂存 → 用给定标题 + 自动正文提交。
+脚本行为：读取 `VERSION` → 计算新版本 → 同步 `Cargo.toml` 与 `Cargo.lock` → 在 `CHANGELOG.md` 顶部插入本次条目（含变更文件清单）→ 暂存 → 用给定标题 + 自动正文提交。
 
 - 标题**必须**是 Conventional Commits 形式：`<type>(<scope>): <中文说明>`，type ∈ feat/fix/docs/refactor/perf/test/build/ci/style/chore/revert。标题写清动作与结果，不写"更新代码"。
-- `-Bump` 省略时为 `auto`：提交标题带 `!` → major，`feat` → minor，其余 → patch。标题与版本因此永远一致。
+- `-Bump` 省略时为 `auto`，固定升级 `patch`，包括 `feat` 与带 `!` 的提交；大更新须显式指定 `-Bump minor`，稳定版发布须显式指定 `-Bump major`。
 - 正文由脚本按暂存内容生成（新增/修改/删除的文件），不需要手工维护。
 - **默认不打标签**：常规工作单元的提交只升版本、写 CHANGELOG。标签是**发布点**，靠 `-Tag` 显式请求。
 - 默认不推送；需要推送时加 `-Push`（远程必须已配置）。带 `-Tag` 时标签一并推送。
@@ -338,7 +339,7 @@ version.workspace = true    # 各 crate 一律这样写，不要各自硬编码�
 .\scripts\install-hooks.cmd
 ```
 
-- 钩子只改 `VERSION`/`CHANGELOG.md` 的提交会放行（版本记录本身）。
+- 钩子读取暂存内容，要求版本严格递增、CHANGELOG 同次更新且包含该版本；根 manifest、工作区成员继承声明、Rainfall 锁文件版本必须一致。仅修改版本或 manifest 也接受检查。
 - 紧急情况下可用 `SKIP_VERSION_CHECK=1 git commit ...` 绕过，但必须在下一次提交前补齐版本号与 CHANGELOG，并说明原因。
 - 钩子是兜底，不是替代：正常流程始终走 `release.cmd`。
 

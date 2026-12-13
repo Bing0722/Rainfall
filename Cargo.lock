@@ -93,26 +93,26 @@ dependencies = [
 
 [[package]]
 name = "rainfall"
-version = "0.5.5"
+version = "0.5.6"
 
 [[package]]
 name = "rainfall_app"
-version = "0.5.5"
+version = "0.5.6"
 
 [[package]]
 name = "rainfall_core"
-version = "0.5.5"
+version = "0.5.6"
 
 [[package]]
 name = "rainfall_domain"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "rainfall_engine"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "rainfall_domain",
  "sha2",
@@ -122,11 +122,11 @@ dependencies = [
 
 [[package]]
 name = "rainfall_storage"
-version = "0.5.5"
+version = "0.5.6"
 
 [[package]]
 name = "rainfall_ui"
-version = "0.5.5"
+version = "0.5.6"
 
 [[package]]
 name = "sha2"

@@ -1,15 +1,15 @@
 ﻿<#
 .SYNOPSIS
-  版本号升级 + 自动提交 + 打标签（Rainfall 专用发布脚本）。
+  版本号升级 + 自动提交 + 可选标签（Rainfall 专用发布脚本）。
 
 .DESCRIPTION
   1. 读取仓库根 VERSION（版本的唯一来源）
-  2. 按 -Bump 计算新版本；auto 时依 Conventional Commits 类型推断
+  2. 按 -Bump 计算新版本；auto 固定升级 patch
   3. 同步 Cargo.toml（[package] / [workspace.package] 的 version）
   4. 在 CHANGELOG.md 插入本次条目（含变更文件清单）
-  5. 暂存 → 提交（标题来自 -Message，正文自动生成）→ 打 vX.Y.Z 注释标签
+  5. 同步 Cargo.lock → 暂存 → 提交；指定 -Tag 时打 vX.Y.Z 注释标签
 
-  默认只做本地提交与标签，不推送；需要推送时加 -Push。
+  默认只做本地提交，不推送、不打标签；需要推送时加 -Push。
 
 .EXAMPLE
   .\scripts\release.ps1 -Message "fix(engine): 校验短写并回滚进度"
@@ -155,9 +155,7 @@ $vMajor = [int]$Matches[1]; $vMinor = [int]$Matches[2]; $vPatch = [int]$Matches[
 
 $effectiveBump = $Bump
 if ($Bump -eq 'auto') {
-  if ($isBreaking) { $effectiveBump = 'major' }
-  elseif ($type -eq 'feat') { $effectiveBump = 'minor' }
-  else { $effectiveBump = 'patch' }
+  $effectiveBump = 'patch'
 }
 switch ($effectiveBump) {
   'major' { $vMajor += 1; $vMinor = 0; $vPatch = 0 }
@@ -179,6 +177,10 @@ if ($Tag -and $tagList.Code -eq 0 -and (($tagList.Output -join '') -replace '\s'
 $status = Git status --porcelain
 if ($status.Code -ne 0) { Fail "git status 失败：$($status.Output -join "`n")" }
 $hasChanges = @($status.Output | Where-Object { "$_".Trim() -ne '' }).Count -gt 0
+$indexCheck = Git diff --cached --quiet
+if ($indexCheck.Code -ne 0) {
+  Fail '暂存区已有内容。请先处理现有暂存内容，再运行发布脚本，避免混入其他工作单元。'
+}
 if (-not $hasChanges -and -not $AllowEmpty) {
   if ($DryRun) {
     Warn '工作区没有可提交的改动，无需发布。'
@@ -196,7 +198,7 @@ if (-not $SkipChecks) {
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-      & $cargo fmt --all --check
+      & $cargo fmt --all --check --manifest-path (Join-Path $RepoRoot 'Cargo.toml')
       $fmtCode = $LASTEXITCODE
     }
     finally { $ErrorActionPreference = $previous }
@@ -233,6 +235,14 @@ if (Test-Path -LiteralPath $manifestPath) {
 }
 
 if (-not $DryRun) { Write-Utf8NoBom $versionFile "$newVersion`n" }
+
+# Cargo metadata refreshes local workspace package versions without upgrading dependencies.
+if (-not $DryRun -and (Test-Path -LiteralPath $manifestPath)) {
+  $cargo = Resolve-Exe 'cargo' @((Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'))
+  if (-not $cargo) { Fail '找不到 cargo，无法同步 Cargo.lock。' }
+  & $cargo metadata --offline --format-version 1 --manifest-path $manifestPath | Out-Null
+  if ($LASTEXITCODE -ne 0) { Fail 'Cargo.lock 同步失败，未执行暂存或提交。' }
+}
 
 # ---------------------------------------------------------------- 暂存与变更清单
 
@@ -339,6 +349,7 @@ if ($Path) {
   if ($add.Code -eq 0) {
     $versionPaths = @('VERSION')
     if (Test-Path -LiteralPath $manifestPath) { $versionPaths += 'Cargo.toml' }
+    if (Test-Path -LiteralPath (Join-Path $RepoRoot 'Cargo.lock')) { $versionPaths += 'Cargo.lock' }
     $add = Git add -- @versionPaths
   }
 }

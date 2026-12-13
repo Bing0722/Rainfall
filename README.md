@@ -30,7 +30,7 @@ Windows 桌面下载器，使用 Rust + [`gpui-kit`](https://gpui-kit.com) 编�
 .\scripts\release.cmd -Message "feat(ui): 完成下载页界面" -Tag
 ```
 
-`-Bump auto`（默认）按提交类型推断版本：`feat` → minor，带 `!` → major，其余 → patch。脚本会同步 `VERSION`、`Cargo.toml`、`CHANGELOG.md`，然后提交。**标签默认不打**——版本号追踪每一步，标签只标记值得交付的发布点。详见 `AGENTS.md` §6.1 与 §7。
+`-Bump auto`（默认）固定升级第三位，日常新功能也适用；大更新显式指定 `-Bump minor`，稳定版发布显式指定 `-Bump major`。`!` 不自动提升版本等级。脚本会同步 `VERSION`、`Cargo.toml`、`Cargo.lock`、`CHANGELOG.md`，然后提交；已有暂存内容时拒绝执行，避免混入其他工作单元。**标签默认不打**——版本号追踪每一步，标签只标记值得交付的发布点。详见 `AGENTS.md` §6.1 与 §7。
 
 ## 目录
 
