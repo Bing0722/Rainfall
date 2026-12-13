@@ -17,6 +17,18 @@ const STEP: usize = 65536;
 const CHILD: &str = "RAINFALL_TEST_PAUSE_DIR";
 
 fn assert_persisted(dir: &Path, row: &Row) {
+    let mut list = rainfall_ui::TaskList::default();
+    list.apply(Update::Loaded(vec![row.clone()]));
+    let label = match row.state() {
+        Paused => "已暂停",
+        Completed => "已完成",
+        _ => panic!(),
+    };
+    assert_eq!(list.status(0), Some(label));
+    list.filter("no-match".into());
+    assert_eq!(list.position(row.id()), None);
+    list.filter("SAMPLE".into());
+    assert_eq!(list.row(0).unwrap().id(), row.id());
     let db = Connection::open_with_flags(dir.join("tasks.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)
         .unwrap();
     let stored:(String,i64,i64,i64)=db.query_row("SELECT state,generation,sequence,committed FROM tasks JOIN segments ON tasks.id=segments.task_id WHERE tasks.id=?1",[row.id()], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();

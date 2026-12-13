@@ -1,23 +1,73 @@
 use super::*;
-use std::cell::Cell;
+use component::checkbox::Checkbox;
+use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone)]
 pub(super) struct Draft {
     url: Entity<InputState>,
+    controller: Controller,
+    immediate: Rc<Cell<bool>>,
+    pending: Rc<Cell<bool>>,
+    error: Rc<Cell<Option<Fault>>>,
     directory: Entity<InputState>,
     name: Entity<InputState>,
 }
 
 impl Draft {
-    pub(super) fn new(w: &mut Window, cx: &mut Context<Shell>) -> Self {
+    pub(super) fn new(w: &mut Window, cx: &mut Context<Shell>, controller: Controller) -> Self {
         let mut input = |placeholder: &'static str| {
             cx.new(|cx| InputState::new(w, cx).placeholder(placeholder))
         };
-        Self {
+        let fields = Self {
             url: input("https://"),
             directory: input(t::DEFAULT_DIR),
             name: input(t::AUTO_NAME),
+            controller,
+            immediate: Rc::new(Cell::new(true)),
+            pending: Rc::default(),
+            error: Rc::default(),
+        };
+        for input in [&fields.url, &fields.directory, &fields.name] {
+            cx.subscribe_in(input, w, |this, _, event: &InputEvent, w, _| {
+                if matches!(event, InputEvent::Change) {
+                    this.draft.error.set(None);
+                    w.refresh();
+                }
+            })
+            .detach();
         }
+        fields
+    }
+
+    pub(super) fn finish(&self, fault: Option<Fault>, w: &mut Window, cx: &mut App) {
+        if !self.pending.replace(false) {
+            return;
+        }
+        self.error.set(fault);
+        if fault.is_none() {
+            w.close_dialog(cx);
+            for input in [&self.url, &self.name] {
+                input.update(cx, |s, cx| s.set_value("", w, cx));
+            }
+        }
+        w.refresh();
+    }
+
+    fn submit(&self, w: &mut Window, cx: &mut App) {
+        if self.pending.replace(true) {
+            return;
+        }
+        let result = self.controller.create(
+            &self.url.read(cx).value(),
+            &self.directory.read(cx).value(),
+            &self.name.read(cx).value(),
+            self.immediate.get(),
+        );
+        if let Err(e) = result {
+            self.pending.set(false);
+            self.error.set(Some(e));
+        }
+        w.refresh();
     }
 
     pub(super) fn open(&self, w: &mut Window, cx: &mut App) {
@@ -31,13 +81,19 @@ impl Draft {
                 fields.url.focus_handle(cx).focus(w, cx);
             }
             let url = fields.url.read(cx).value();
+            let pending = fields.pending.get();
+            let submit = fields.clone();
+            let immediate = fields.immediate.clone();
             dialog
+                .close_button(!pending)
+                .keyboard(!pending)
+                .overlay_closable(!pending)
                 .title(t::NEW_TITLE)
                 .w(w.rem_size() * 35.)
                 .child(
                     v_flex()
                         .gap_4()
-                        .child(field(t::URL, &fields.url).when(
+                        .child(field(t::URL, &fields.url, pending).when(
                             !url.is_empty() && !has_http_host(&url),
                             |view| {
                                 view.child(
@@ -48,14 +104,21 @@ impl Draft {
                                 )
                             },
                         ))
-                        .child(field(t::SAVE, &fields.directory))
-                        .child(field(t::NAME, &fields.name))
+                        .child(field(t::SAVE, &fields.directory, pending))
+                        .child(field(t::NAME, &fields.name, pending))
                         .child(
-                            div()
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(t::DRAFT),
-                        ),
+                            Checkbox::new("immediate")
+                                .label(t::IMMEDIATE)
+                                .checked(immediate.get())
+                                .disabled(pending)
+                                .on_change(move |checked, w, _| {
+                                    immediate.set(*checked);
+                                    w.refresh()
+                                }),
+                        )
+                        .when_some(fields.error.get(), |v, e| {
+                            v.child(div().text_color(cx.theme().danger).child(t::fault(e)))
+                        }),
                 )
                 .footer(
                     h_flex()
@@ -64,22 +127,32 @@ impl Draft {
                         .child(
                             Button::new("close")
                                 .outline()
+                                .disabled(pending)
                                 .label(t::CLOSE)
                                 .on_click(|_, w, cx| w.close_dialog(cx)),
                         )
                         .child(
                             Button::new("start")
                                 .primary()
-                                .disabled(true)
-                                .label(t::START),
+                                .loading(pending)
+                                .disabled(pending || !has_http_host(&url))
+                                .label(if fields.immediate.get() {
+                                    t::START
+                                } else {
+                                    t::ADD
+                                })
+                                .on_click(move |_, w, cx| submit.submit(w, cx)),
                         ),
                 )
         });
     }
 }
 
-fn field(label: &'static str, input: &Entity<InputState>) -> Div {
-    v_flex().gap_1().child(label).child(Input::new(input))
+fn field(label: &'static str, input: &Entity<InputState>, pending: bool) -> Div {
+    v_flex()
+        .gap_1()
+        .child(label)
+        .child(Input::new(input).disabled(pending))
 }
 
 // Only an editing hint. The engine parses the URL before any request.

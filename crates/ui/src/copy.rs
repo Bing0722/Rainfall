@@ -23,8 +23,7 @@ pub const KEYS: [(&str, &str); 6] = [
     ("切换详情窗格", "Ctrl+I"),
     ("设置", "Ctrl+,"),
 ];
-pub const ACTIVE_COUNT: &str = "0 个进行中";
-pub const TOTAL_SPEED: &str = "总速度 0 B/s";
+
 pub const COLUMNS: [(&str, &str); 6] = [
     ("name", "文件名"),
     ("size", "大小"),
@@ -37,7 +36,7 @@ pub const NEW: &str = "新建下载…";
 pub const NEW_HINT: &str = "新建下载…  Ctrl+N";
 pub const PAUSE: &str = "暂停";
 pub const RESUME: &str = "继续";
-pub const REMOVE: &str = "移除记录";
+
 pub const DETAILS: &str = "详情窗格  Ctrl+I";
 pub const EMPTY: &str = "还没有下载任务";
 pub const CLEAR: &str = "清空搜索";
@@ -56,7 +55,68 @@ pub const SAVE: &str = "保存到";
 pub const NAME: &str = "文件名";
 pub const DEFAULT_DIR: &str = "系统下载目录";
 pub const AUTO_NAME: &str = "使用链接中的文件名";
-pub const DRAFT: &str = "下载服务尚未接入。关闭后可在本次会话中继续编辑草稿。";
+
 pub const CLOSE: &str = "关闭";
 pub const START: &str = "开始下载";
 pub const INVALID_URL: &str = "请输入包含主机名的 HTTP 或 HTTPS 链接。";
+
+use rainfall_app::{Fault, TaskState};
+pub const IMMEDIATE: &str = "立即开始";
+pub const ADD: &str = "添加任务";
+pub const LOADING: &str = "正在读取任务列表…";
+pub const NO_DATABASE: &str = "无法读取任务列表，请检查下方提示。";
+pub const RESTART: &str = "从头下载";
+pub const RESTART_INFO: &str = "无法安全续传。将保留原文件，另建文件从头下载。";
+pub const CANCEL: &str = "取消";
+pub const NON_RESUMABLE: &str = "此文件不支持续传，暂停后将从头下载。";
+pub const CONTROLS: &str = "暂停或继续  Space";
+pub const UNKNOWN: &str = "—";
+pub fn restart_title(name: &str) -> String {
+    format!("重新下载「{name}」？")
+}
+pub fn active_count(n: usize) -> String {
+    format!("{n} 个进行中")
+}
+pub fn total_speed(speed: i64) -> String {
+    format!("总速度 {}", super::list::rate(speed))
+}
+pub fn fault(f: Fault) -> &'static str {
+    match f {
+        Fault::Invalid => "请检查下载链接和完整的保存目录。",
+        Fault::Storage => "无法读写任务库，请检查磁盘空间和目录权限后重启。",
+        Fault::Busy => "任务库正在使用中，请关闭其他 Rainfall 窗口后重试。",
+        Fault::Migration => "任务库升级失败，原库已保留。请检查磁盘后重试。",
+        Fault::Newer => "任务库版本较新，请升级 Rainfall。",
+        Fault::Worker => "下载服务已停止，请重启 Rainfall。",
+        Fault::Full => "队列已满，操作未受理。请稍后重试。",
+    }
+}
+pub fn state(state: TaskState) -> &'static str {
+    use TaskState::*;
+    match state {
+        Queued => QUEUED,
+        Probing => "探测中",
+        Downloading => "下载中",
+        Pausing => "暂停中",
+        Paused => "已暂停",
+        WaitingRetry => "等待重试",
+        Verifying => "校验中",
+        Failed => "失败",
+        Completed => "已完成",
+        Canceled => "已取消",
+    }
+}
+pub fn failure(code: &str) -> &'static str {
+    match code {
+        "space" => "磁盘空间不足，请释放空间后重试。",
+        "disk" => "无法写入文件，请检查保存目录和权限。",
+        "changed" => "文件位置或内容已变化，请另建文件下载。",
+        "restart" => "服务器无法续传此文件，请从头下载。",
+        "missing" => "文件不存在，请检查链接。",
+        "auth" => "服务器拒绝访问，请检查链接。",
+        "proxy" => "代理需要登录，请检查代理设置。",
+        "http" => "服务器未返回预期内容，请稍后重试。",
+        "timeout" => "连接超时，请检查网络后重试。",
+        _ => "下载中断，请检查网络后重试。",
+    }
+}

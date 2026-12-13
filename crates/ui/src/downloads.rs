@@ -1,11 +1,18 @@
 use super::*;
+use component::progress::Progress;
 
 pub(super) struct Downloads {
-    pub(super) query: SharedString,
+    pub(super) list: TaskList,
+    loaded: bool,
+    failed: bool,
     widths: [Pixels; 6],
 }
 
-const PANEL_REMS: f32 = 20.;
+fn panel_width(w: &Window) -> Pixels {
+    // Keep the six columns visible before shrinking the panel to its minimum.
+    let rem = w.rem_size();
+    (w.viewport_size().width - rem * 53.5).clamp(rem * 12.5, rem * 20.)
+}
 
 fn widths(available: Pixels, rem: Pixels) -> [Pixels; 6] {
     let fixed = rem * 24.75;
@@ -24,7 +31,9 @@ fn widths(available: Pixels, rem: Pixels) -> [Pixels; 6] {
 impl Downloads {
     pub(super) fn new(window: &Window) -> Self {
         Self {
-            query: SharedString::default(),
+            list: TaskList::default(),
+            loaded: false,
+            failed: false,
             widths: widths(window.viewport_size().width, window.rem_size()),
         }
     }
@@ -35,7 +44,7 @@ impl TableDelegate for Downloads {
         t::COLUMNS.len()
     }
     fn rows_count(&self, _: &App) -> usize {
-        0
+        self.list.count()
     }
     fn column(&self, index: usize, _: &App) -> Column {
         let (key, name) = t::COLUMNS[index];
@@ -62,19 +71,95 @@ impl TableDelegate for Downloads {
     }
     fn render_td(
         &mut self,
-        _: usize,
-        _: usize,
+        i: usize,
+        column: usize,
         _: &mut Window,
-        _: &mut Context<TableState<Self>>,
+        cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        div()
+        let Some(row) = self.list.row(i) else {
+            return div().into_any_element();
+        };
+        let text = |value: String| div().w_full().truncate().child(value).into_any_element();
+        match column {
+            0 => h_flex()
+                .gap_2()
+                .overflow_hidden()
+                .child(Icon::new(Glyph::File).small())
+                .child(div().truncate().child(row.name().to_owned()))
+                .into_any_element(),
+            1 => text(
+                row.total()
+                    .map(list::bytes)
+                    .unwrap_or_else(|| t::UNKNOWN.into()),
+            ),
+            2 => {
+                let percent = row.percent();
+                let done = percent
+                    .map(|value| format!("{}%", value.floor() as u32))
+                    .unwrap_or_else(|| list::bytes(row.downloaded()));
+                h_flex()
+                    .gap_2()
+                    .w_full()
+                    .child(
+                        div().flex_1().child(
+                            Progress::new(("progress", row.id() as u64))
+                                .loading(percent.is_none() && row.state() == TaskState::Downloading)
+                                .color(if row.error().is_some() {
+                                    cx.theme().danger
+                                } else {
+                                    cx.theme().primary
+                                })
+                                .value(percent.unwrap_or_default() as f32),
+                        ),
+                    )
+                    .child(done)
+                    .into_any_element()
+            }
+            3 => text(if row.speed() > 0 {
+                list::rate(row.speed())
+            } else {
+                t::UNKNOWN.into()
+            }),
+            4 => text(list::eta(row)),
+            _ => {
+                use TaskState::*;
+                let icon = match row.state() {
+                    Queued => Glyph::Clock,
+                    Probing => Glyph::Search,
+                    Downloading => Glyph::ArrowDown,
+                    Pausing | Paused => Glyph::Pause,
+                    WaitingRetry => Glyph::RotateCw,
+                    Verifying => Glyph::Shield,
+                    Completed => Glyph::Check,
+                    Failed => Glyph::CircleAlert,
+                    Canceled => Glyph::X,
+                };
+                h_flex()
+                    .gap_1()
+                    .when(row.error().is_some(), |v| v.text_color(cx.theme().danger))
+                    .child(Icon::new(icon).small())
+                    .child(self.list.status(i).unwrap_or_default())
+                    .into_any_element()
+            }
+        }
     }
     fn render_empty(
         &mut self,
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let empty = self.query.trim().is_empty();
+        if !self.loaded {
+            return h_flex()
+                .size_full()
+                .justify_center()
+                .child(if self.failed {
+                    t::NO_DATABASE
+                } else {
+                    t::LOADING
+                })
+                .into_any_element();
+        }
+        let empty = self.list.query.is_empty();
         v_flex()
             .size_full()
             .items_center()
@@ -86,7 +171,7 @@ impl TableDelegate for Downloads {
             .child(div().max_w_96().truncate().child(if empty {
                 t::EMPTY.to_owned()
             } else {
-                t::no_match(self.query.trim())
+                t::no_match(&self.list.query)
             }))
             .child(if empty {
                 new_button("empty-new")
@@ -96,6 +181,7 @@ impl TableDelegate for Downloads {
                     .label(t::CLEAR)
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(ClearSearch), cx))
             })
+            .into_any_element()
     }
 }
 
@@ -107,12 +193,12 @@ fn new_button(id: &'static str) -> Button {
         .on_click(|_, w, cx| w.dispatch_action(Box::new(NewDownload), cx))
 }
 
-fn metrics() -> [(Glyph, &'static str, &'static str); 4] {
+fn metrics(summary: (usize, usize, i64)) -> [(Glyph, &'static str, String); 4] {
     [
-        (Glyph::ArrowDownToLine, t::ACTIVE, "0"),
-        (Glyph::ListOrdered, t::QUEUED, "0"),
-        (Glyph::Activity, t::SPEED, "0 B/s"),
-        (Glyph::Gauge, t::LIMIT, t::UNLIMITED),
+        (Glyph::ArrowDownToLine, t::ACTIVE, summary.0.to_string()),
+        (Glyph::ListOrdered, t::QUEUED, summary.1.to_string()),
+        (Glyph::Activity, t::SPEED, list::rate(summary.2)),
+        (Glyph::Gauge, t::LIMIT, t::UNLIMITED.into()),
     ]
 }
 
@@ -120,7 +206,7 @@ impl Shell {
     pub(super) fn resize(&mut self, w: &Window, cx: &mut Context<Self>) {
         let available = w.viewport_size().width
             - if self.details {
-                w.rem_size() * PANEL_REMS
+                panel_width(w)
             } else {
                 Pixels::ZERO
             };
@@ -134,6 +220,8 @@ impl Shell {
 
     pub(super) fn downloads(&self, w: &Window, cx: &Context<Self>) -> impl IntoElement {
         let border = cx.theme().border;
+        let selected = self.selected(cx);
+        let summary = self.table.read(cx).delegate().list.summary();
         let muted = cx.theme().muted_foreground;
         let show = self
             .pages
@@ -147,21 +235,37 @@ impl Shell {
                     .mt_2()
                     .px_4()
                     .gap_2()
-                    .child(new_button("new").small())
-                    .children(
-                        [
-                            ("pause", Glyph::Pause, t::PAUSE),
-                            ("resume", Glyph::Play, t::RESUME),
-                            ("remove", Glyph::Trash, t::REMOVE),
-                        ]
-                        .map(|(id, icon, label)| {
-                            Button::new(id)
-                                .ghost()
-                                .small()
-                                .icon(Icon::new(icon))
-                                .label(label)
-                                .disabled(true)
-                        }),
+                    .child(new_button("new").small().disabled(!self.ready))
+                    .child(
+                        Button::new("pause")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(Glyph::Pause))
+                            .label(t::PAUSE)
+                            .tooltip(t::CONTROLS)
+                            .disabled(!self.ready || !selected.as_ref().is_some_and(Row::can_pause))
+                            .on_click(cx.listener(|this, _, w, cx| this.command(true, w, cx))),
+                    )
+                    .child(
+                        Button::new("resume")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(Glyph::Play))
+                            .label(
+                                if selected
+                                    .as_ref()
+                                    .is_some_and(|r| r.can_resume() && r.needs_restart())
+                                {
+                                    t::RESTART
+                                } else {
+                                    t::RESUME
+                                },
+                            )
+                            .tooltip(t::CONTROLS)
+                            .disabled(
+                                !self.ready || !selected.as_ref().is_some_and(Row::can_resume),
+                            )
+                            .on_click(cx.listener(|this, _, w, cx| this.command(false, w, cx))),
                     )
                     .child(div().flex_1())
                     .child(
@@ -178,34 +282,52 @@ impl Shell {
                             .on_click(|_, w, cx| w.dispatch_action(Box::new(Details), cx)),
                     ),
             )
+            .when_some(selected.as_ref().and_then(Row::error), |v, e| {
+                v.child(
+                    div()
+                        .px_4()
+                        .text_color(cx.theme().danger)
+                        .child(t::failure(e)),
+                )
+            })
+            .when(
+                selected
+                    .as_ref()
+                    .is_some_and(|r| r.state() == TaskState::Downloading && !r.resumable()),
+                |v| v.child(div().px_4().text_color(muted).child(t::NON_RESUMABLE)),
+            )
             .when(show, |view| {
-                view.child(h_flex().px_4().py_3().gap_3().children(metrics().map(
-                    |(icon, label, value)| {
-                        v_flex()
-                            .flex_1()
-                            .gap_1()
-                            .px_4()
-                            .py_3()
-                            .border_1()
-                            .border_color(border)
-                            .rounded_lg()
-                            .bg(cx.theme().group_box)
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .text_color(muted)
-                                    .text_xs()
-                                    .child(Icon::new(icon).small())
-                                    .child(label),
-                            )
-                            .child(
-                                div()
-                                    .text_xl()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(value),
-                            )
-                    },
-                )))
+                view.child(
+                    h_flex()
+                        .px_4()
+                        .py_3()
+                        .gap_3()
+                        .children(metrics(summary).map(|(icon, label, value)| {
+                            v_flex()
+                                .flex_1()
+                                .gap_1()
+                                .px_4()
+                                .py_3()
+                                .border_1()
+                                .border_color(border)
+                                .rounded_lg()
+                                .bg(cx.theme().group_box)
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .text_color(muted)
+                                        .text_xs()
+                                        .child(Icon::new(icon).small())
+                                        .child(label),
+                                )
+                                .child(
+                                    div()
+                                        .text_xl()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(value),
+                                )
+                        })),
+                )
             })
             .child(
                 h_flex()
@@ -226,23 +348,162 @@ impl Shell {
                     .when(self.details, |view| {
                         view.child(
                             v_flex()
-                                .w(rems(PANEL_REMS))
+                                .w(panel_width(w))
                                 .h_full()
                                 .p_4()
                                 .gap_4()
                                 .border_l_1()
                                 .border_color(border)
                                 .bg(cx.theme().sidebar)
-                                .child(div().font_weight(FontWeight::SEMIBOLD).child(t::LOCAL))
-                                .children(metrics().map(|(_, label, value)| {
-                                    h_flex()
-                                        .justify_between()
-                                        .child(div().text_color(muted).child(label))
-                                        .child(value)
-                                })),
+                                .when_some(selected.clone(), |v, row| {
+                                    v.child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(row.name().to_owned()),
+                                    )
+                                    .child(t::state(row.state()))
+                                    .child(list::bytes(row.downloaded()))
+                                    .child(
+                                        div().text_color(muted).child(
+                                            row.path()
+                                                .strip_prefix(r"\\?\")
+                                                .unwrap_or(row.path())
+                                                .to_owned(),
+                                        ),
+                                    )
+                                    .when_some(
+                                        row.error(),
+                                        |v, code| {
+                                            v.child(
+                                                div()
+                                                    .text_color(cx.theme().danger)
+                                                    .child(t::failure(code)),
+                                            )
+                                        },
+                                    )
+                                })
+                                .when(selected.is_none(), |v| {
+                                    v.child(div().font_weight(FontWeight::SEMIBOLD).child(t::LOCAL))
+                                        .children(metrics(summary).map(|(_, label, value)| {
+                                            h_flex()
+                                                .justify_between()
+                                                .child(div().text_color(muted).child(label))
+                                                .child(value)
+                                        }))
+                                }),
                         )
                     }),
             )
+    }
+}
+
+pub(super) fn select(
+    table: &mut TableState<Downloads>,
+    id: Option<i64>,
+    cx: &mut Context<TableState<Downloads>>,
+) {
+    let index = id.and_then(|id| table.delegate().list.position(id));
+    if table.selected_row() != index {
+        if let Some(index) = index {
+            table.set_selected_row(index, cx)
+        } else {
+            table.clear_selection(cx)
+        }
+    }
+}
+
+impl Shell {
+    fn selected(&self, cx: &App) -> Option<Row> {
+        let table = self.table.read(cx);
+        table.delegate().list.row(table.selected_row()?).cloned()
+    }
+
+    pub(super) fn apply(&mut self, event: Update, w: &mut Window, cx: &mut Context<Self>) {
+        let mut id = self.selected(cx).map(|r| r.id());
+        let mut created = false;
+        match &event {
+            Update::Error(error) => {
+                self.fault = Some(*error);
+                self.draft.finish(Some(*error), w, cx);
+                if !self.ready {
+                    self.table.update(cx, |table, cx| {
+                        table.delegate_mut().failed = true;
+                        cx.notify()
+                    });
+                }
+                cx.notify();
+                return;
+            }
+            Update::Loaded(_) => self.ready = true,
+            Update::Changed { row, created: true } => {
+                created = true;
+                self.draft.finish(None, w, cx);
+                self.pages.current = 0;
+                self.clear(&ClearSearch, w, cx);
+                id = Some(row.id());
+            }
+            _ => {}
+        }
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().loaded = true;
+            if created {
+                table.delegate_mut().list.filter(String::new())
+            }
+            table.delegate_mut().list.apply(event);
+            select(table, id, cx);
+            if created && let Some(index) = table.selected_row() {
+                table.scroll_to_row(index, cx)
+            }
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    pub(super) fn toggle(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.command(
+            self.selected(cx).as_ref().is_some_and(Row::can_pause),
+            w,
+            cx,
+        )
+    }
+
+    fn command(&mut self, pause: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.selected(cx) else { return };
+        if !self.ready || w.has_active_dialog(cx) {
+            return;
+        }
+        let id = row.id();
+        if pause && row.can_pause() {
+            self.fault = self.controller.pause(id).err();
+        } else if !pause && row.can_resume() {
+            if row.needs_restart() {
+                let weak = cx.weak_entity();
+                w.open_alert_dialog(cx, move |alert, _, _| {
+                    let weak = weak.clone();
+                    alert
+                        .title(t::restart_title(row.name()))
+                        .description(t::RESTART_INFO)
+                        .confirm()
+                        .ok_text(t::RESTART)
+                        .cancel_text(t::CANCEL)
+                        .on_ok(move |_, _, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                if this
+                                    .selected(cx)
+                                    .is_some_and(|r| r.id() == id && r.can_resume())
+                                {
+                                    this.fault = this.controller.resume(id, true).err();
+                                    cx.notify()
+                                }
+                            });
+                            true
+                        })
+                });
+            } else {
+                self.fault = self.controller.resume(id, false).err();
+            }
+        }
+        cx.notify();
     }
 }
 

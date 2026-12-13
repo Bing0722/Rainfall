@@ -2,7 +2,10 @@
 mod copy;
 mod downloads;
 mod draft;
+mod list;
 mod pages;
+pub use list::TaskList;
+use rainfall_app::{Controller, Fault, Feed, Row, TaskState, Update};
 
 use copy as t;
 use gpui_kit::{
@@ -13,7 +16,7 @@ use gpui_kit::{
         h_flex,
         input::{Input, InputEvent, InputState},
         tab::TabBar,
-        table::{Column, DataTable, TableDelegate, TableState},
+        table::{Column, DataTable, TableDelegate, TableEvent, TableState},
         v_flex,
     },
     prelude::FluentBuilder,
@@ -27,6 +30,7 @@ gpui_kit::actions!(
         Find,
         ClearSearch,
         Details,
+        ToggleTransfer,
         ShowDownloads,
         Statistics,
         Settings,
@@ -35,10 +39,10 @@ gpui_kit::actions!(
     ]
 );
 
-pub fn run() {
+pub fn run(controller: Controller, feed: Feed) {
     gpui_kit::application()
         .with_assets(assets::AllAssets)
-        .run(|cx| {
+        .run(move |cx| {
             gpui_kit::init(cx);
             component::set_locale("zh-CN");
             cx.bind_keys([
@@ -46,6 +50,7 @@ pub fn run() {
                 KeyBinding::new("ctrl-f", Find, Some("Rainfall")),
                 KeyBinding::new("escape", ClearSearch, Some("Rainfall")),
                 KeyBinding::new("ctrl-i", Details, Some("Rainfall")),
+                KeyBinding::new("space", ToggleTransfer, Some("DataTable")),
                 KeyBinding::new("ctrl-1", ShowDownloads, Some("Rainfall")),
                 KeyBinding::new("ctrl-2", Statistics, Some("Rainfall")),
                 KeyBinding::new("ctrl-3", Settings, Some("Rainfall")),
@@ -66,9 +71,9 @@ pub fn run() {
                 window_min_size: Some(size(px(900.), px(560.))),
                 ..TitleBar::window_options()
             };
-            gpui_kit::open_window(options, cx, |window, cx| {
+            gpui_kit::open_window(options, cx, move |window, cx| {
                 window.set_window_title(t::APP);
-                cx.new(|cx| Shell::new(window, cx))
+                cx.new(|cx| Shell::new(window, cx, controller, feed))
             })
             .detach_and_log_err(cx);
         });
@@ -81,21 +86,54 @@ struct Shell {
     details: bool,
     draft: draft::Draft,
     pages: pages::Pages,
+    controller: Controller,
+    fault: Option<Fault>,
+    ready: bool,
+    _updates: Task<()>,
 }
 
 impl Shell {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        controller: Controller,
+        mut feed: Feed,
+    ) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t::SEARCH));
-        let table = cx.new(|cx| TableState::new(downloads::Downloads::new(window), window, cx));
+        let table = cx.new(|cx| {
+            TableState::new(downloads::Downloads::new(window), window, cx).row_selectable(true)
+        });
+        cx.subscribe(&table, |_, _, _: &TableEvent, cx| cx.notify())
+            .detach();
+        let updates = cx.spawn_in(window, async move |this, cx| {
+            while let Some(event) = feed.receive().await {
+                if this
+                    .update_in(cx, |this, w, cx| this.apply(event, w, cx))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.ready = false;
+                this.fault.get_or_insert(Fault::Worker);
+                cx.notify()
+            });
+        });
         cx.subscribe(&search, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let query = input.read(cx).value();
                 this.pages.current = 0;
                 cx.notify();
                 this.table.update(cx, |table, cx| {
-                    table.delegate_mut().query = query;
+                    let selected = table
+                        .selected_row()
+                        .and_then(|i| table.delegate().list.row(i))
+                        .map(Row::id);
+                    table.delegate_mut().list.filter(query.to_string());
+                    downloads::select(table, selected, cx);
                     cx.notify();
                 });
             }
@@ -110,7 +148,11 @@ impl Shell {
             search,
             table,
             details: false,
-            draft: draft::Draft::new(window, cx),
+            draft: draft::Draft::new(window, cx, controller.clone()),
+            controller,
+            fault: None,
+            ready: false,
+            _updates: updates,
             pages: pages::Pages::default(),
         }
     }
@@ -131,6 +173,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let border = cx.theme().border;
+        let metrics = self.table.read(cx).delegate().list.summary();
         v_flex()
             .size_full()
             .key_context("Rainfall")
@@ -140,6 +183,7 @@ impl Render for Shell {
             .text_sm()
             .on_action(cx.listener(Self::clear))
             .on_action(cx.listener(Self::toggle_details))
+            .on_action(cx.listener(|this, _: &ToggleTransfer, w, cx| this.toggle(w, cx)))
             .on_action(cx.listener(|this, _: &ShowDownloads, w, cx| this.navigate(0, w, cx)))
             .on_action(cx.listener(|this, _: &Statistics, w, cx| this.navigate(1, w, cx)))
             .on_action(cx.listener(|this, _: &Settings, w, cx| this.navigate(2, w, cx)))
@@ -153,7 +197,11 @@ impl Render for Shell {
                     cx,
                 )
             }))
-            .on_action(cx.listener(|this, _: &NewDownload, w, cx| this.draft.open(w, cx)))
+            .on_action(cx.listener(|this, _: &NewDownload, w, cx| {
+                if this.ready {
+                    this.draft.open(w, cx)
+                }
+            }))
             .on_action(cx.listener(|this, _: &Find, w, cx| {
                 this.pages.current = 0;
                 this.search.focus_handle(cx).focus(w, cx);
@@ -219,8 +267,11 @@ impl Render for Shell {
                     .text_xs()
                     .text_color(muted)
                     .child(concat!("v", env!("CARGO_PKG_VERSION")))
-                    .child(t::ACTIVE_COUNT)
-                    .child(t::TOTAL_SPEED),
+                    .child(t::active_count(metrics.0))
+                    .child(t::total_speed(metrics.2))
+                    .when_some(self.fault, |view, e| {
+                        view.child(div().text_color(cx.theme().danger).child(t::fault(e)))
+                    }),
             )
     }
 }
