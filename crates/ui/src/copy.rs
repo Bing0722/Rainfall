@@ -127,3 +127,14 @@ pub fn failure(code: &str) -> &'static str {
         _ => "下载中断，请检查网络后重试。",
     }
 }
+pub const PARALLEL: &str = "同时下载任务数";
+pub const CONNECTIONS: &str = "每任务连接数";
+pub const RETRIES: &str = "自动重试次数";
+pub const GLOBAL_RATE: &str = "全局限速";
+pub const CLOSE_MODE: &str = "关闭主窗口";
+pub const CLOSE_MODES: [&str; 2] = ["退出", "收起到托盘"];
+pub const RATE_OPTIONS: [&str; 6] = [
+    UNLIMITED, "1 MB/s", "2 MB/s", "5 MB/s", "10 MB/s", "20 MB/s",
+];
+pub const NUMBERS: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
+pub const RETRY_OPTIONS: [&str; 6] = ["0", "1", "2", "3", "4", "5"];

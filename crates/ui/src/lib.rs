@@ -87,6 +87,7 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>) {
                 [t::APP, t::RESTORE, t::EXIT],
                 [rgb.r, rgb.g, rgb.b].map(|c| (c * 255.).round() as u8),
             );
+            cx.set_global(pages::Limits::new(desktop.has_tray()));
             if desktop.has_tray() {
                 cx.set_quit_mode(QuitMode::Explicit)
             }

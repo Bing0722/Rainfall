@@ -193,12 +193,16 @@ fn new_button(id: &'static str) -> Button {
         .on_click(|_, w, cx| w.dispatch_action(Box::new(NewDownload), cx))
 }
 
-fn metrics(summary: (usize, usize, i64)) -> [(Glyph, &'static str, String); 4] {
+fn metrics(summary: (usize, usize, i64), cx: &App) -> [(Glyph, &'static str, String); 4] {
     [
         (Glyph::ArrowDownToLine, t::ACTIVE, summary.0.to_string()),
         (Glyph::ListOrdered, t::QUEUED, summary.1.to_string()),
         (Glyph::Activity, t::SPEED, list::rate(summary.2)),
-        (Glyph::Gauge, t::LIMIT, t::UNLIMITED.into()),
+        (
+            Glyph::Gauge,
+            t::LIMIT,
+            cx.global::<pages::Limits>().rate().into(),
+        ),
     ]
 }
 
@@ -302,7 +306,7 @@ impl Shell {
                         .px_4()
                         .py_3()
                         .gap_3()
-                        .children(metrics(summary).map(|(icon, label, value)| {
+                        .children(metrics(summary, cx).map(|(icon, label, value)| {
                             v_flex()
                                 .flex_1()
                                 .gap_1()
@@ -384,7 +388,7 @@ impl Shell {
                                 })
                                 .when(selected.is_none(), |v| {
                                     v.child(div().font_weight(FontWeight::SEMIBOLD).child(t::LOCAL))
-                                        .children(metrics(summary).map(|(_, label, value)| {
+                                        .children(metrics(summary, cx).map(|(_, label, value)| {
                                             h_flex()
                                                 .justify_between()
                                                 .child(div().text_color(muted).child(label))

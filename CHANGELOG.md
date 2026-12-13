@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [0.6.11] - 2026-12-13
+
+- feat(ui): 在设置页调整下载调度参数
+
+变更文件：新增 0、修改 11、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/lib.rs`
+- 修改 `crates/engine/src/scheduler.rs`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/pages.rs`
+- 修改 `"docs/05-\347\225\214\351\235\242\350\256\276\350\256\241.md"`
+
 ## [0.6.10] - 2026-12-13
 
 - feat(ui): 补齐下载列表键盘导航与可见行批量快捷键

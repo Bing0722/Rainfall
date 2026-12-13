@@ -70,6 +70,7 @@ impl Spec {
 enum Command {
     Create(Spec, Priority),
     Parallel(u8),
+    Connections(u8),
     Retries(u8),
     Rate(Option<i64>, i64),
     Resume(i64, bool),
@@ -115,6 +116,12 @@ impl Handle {
     }
     pub fn set_retries(&self, count: u8) -> Result<(), Fault> {
         send(&self.commands, Command::Retries(count))
+    }
+    pub fn set_connections(&self, count: u8) -> Result<(), Fault> {
+        if !(1..=6).contains(&count) {
+            return Err(Fault::Invalid);
+        }
+        send(&self.commands, Command::Connections(count))
     }
     pub fn set_parallel(&self, count: u8) -> Result<(), Fault> {
         if !(1..=10).contains(&count) {
@@ -303,6 +310,10 @@ impl<S: TaskStore> Scheduler<S> {
             }
             Command::Retries(count) => {
                 self.retry_limit = count;
+                Ok(())
+            }
+            Command::Connections(count) => {
+                self.limit = count;
                 Ok(())
             }
             Command::Parallel(count) => {

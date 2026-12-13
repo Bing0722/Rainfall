@@ -8,7 +8,7 @@ pub(super) struct Pages {
     density: usize,
     overview: usize,
     range: usize,
-    shortcuts: bool,
+    section: usize,
 }
 
 impl Pages {
@@ -77,7 +77,8 @@ impl Shell {
     pub(super) fn settings(&self, cx: &Context<Self>) -> impl IntoElement {
         let border = cx.theme().border;
         let muted = cx.theme().muted_foreground;
-        let shortcuts = self.pages.shortcuts;
+        let section = self.pages.section;
+        let limits = *cx.global::<Limits>();
         let row = |label: &'static str| {
             h_flex()
                 .h_12()
@@ -102,17 +103,18 @@ impl Shell {
                     .bg(cx.theme().sidebar)
                     .children(
                         [
-                            (false, "appearance", Glyph::SunMoon, t::APPEARANCE),
-                            (true, "keys", Glyph::Keyboard, t::SHORTCUTS),
+                            (0, "appearance", Glyph::SunMoon, t::APPEARANCE),
+                            (1, "transfer", Glyph::Gauge, t::DOWNLOADS),
+                            (2, "keys", Glyph::Keyboard, t::SHORTCUTS),
                         ]
                         .map(|(keys, id, icon, label)| {
                             Button::new(id)
                                 .ghost()
                                 .icon(Icon::new(icon))
                                 .label(label)
-                                .selected(keys == shortcuts)
+                                .selected(keys == section)
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.pages.shortcuts = keys;
+                                    this.pages.section = keys;
                                     cx.notify();
                                 }))
                         }),
@@ -131,18 +133,44 @@ impl Shell {
                         div()
                             .text_lg()
                             .font_weight(FontWeight::MEDIUM)
-                            .child(if shortcuts {
-                                t::SHORTCUTS
-                            } else {
-                                t::APPEARANCE
-                            }),
+                            .child([t::APPEARANCE, t::DOWNLOADS, t::SHORTCUTS][section]),
                     )
-                    .when(shortcuts, |view| {
+                    .when(section == 1, |view| {
+                        view.child(div().text_color(muted).text_sm().mb_3().child(t::SCOPE))
+                            .children(limits.controls().into_iter().map(
+                                |(key, label, choices, index)| {
+                                    row(label).child(
+                                        TabBar::new(key)
+                                            .segmented()
+                                            .small()
+                                            .children(choices.iter().copied())
+                                            .selected_index(index)
+                                            .on_click(cx.listener(
+                                                move |this, i: &usize, _, cx| {
+                                                    let mut updated = *cx.global::<Limits>();
+                                                    let result = updated.change(
+                                                        key,
+                                                        *i,
+                                                        &this.controller,
+                                                        cx,
+                                                    );
+                                                    if result.is_ok() {
+                                                        cx.set_global(updated)
+                                                    }
+                                                    this.fault = result.err();
+                                                    cx.notify();
+                                                },
+                                            )),
+                                    )
+                                },
+                            ))
+                    })
+                    .when(section == 2, |view| {
                         view.children(t::KEYS.map(|(label, keys)| {
                             row(label).child(div().text_color(muted).child(keys))
                         }))
                     })
-                    .when(!shortcuts, |view| {
+                    .when(section == 0, |view| {
                         view.child(div().text_color(muted).text_sm().mb_3().child(t::SCOPE))
                             .child(
                                 row(t::THEME).child(
@@ -189,9 +217,94 @@ impl Shell {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Limits {
+    parallel: usize,
+    connections: usize,
+    retries: usize,
+    speed: usize,
+    tray: bool,
+    keep: bool,
+}
+impl Global for Limits {}
+type Control = (&'static str, &'static str, &'static [&'static str], usize);
+impl Limits {
+    pub fn new(tray: bool) -> Self {
+        Self {
+            parallel: 2,
+            connections: 3,
+            retries: 5,
+            speed: 0,
+            tray,
+            keep: tray,
+        }
+    }
+    pub fn rate(self) -> &'static str {
+        t::RATE_OPTIONS[self.speed]
+    }
+    fn controls(self) -> Vec<Control> {
+        let mut controls: Vec<Control> = vec![
+            ("parallel", t::PARALLEL, &t::NUMBERS, self.parallel),
+            (
+                "connections",
+                t::CONNECTIONS,
+                &t::NUMBERS[..6],
+                self.connections,
+            ),
+            ("retries", t::RETRIES, &t::RETRY_OPTIONS, self.retries),
+            ("speed", t::GLOBAL_RATE, &t::RATE_OPTIONS, self.speed),
+        ];
+        if self.tray {
+            controls.push((
+                "close",
+                t::CLOSE_MODE,
+                &t::CLOSE_MODES,
+                usize::from(self.keep),
+            ))
+        }
+        controls
+    }
+    fn change(
+        &mut self,
+        key: &str,
+        i: usize,
+        control: &Controller,
+        cx: &mut App,
+    ) -> Result<(), Fault> {
+        match key {
+            "parallel" => {
+                control.set_parallel(i as u8 + 1)?;
+                self.parallel = i
+            }
+            "connections" => {
+                control.set_connections(i as u8 + 1)?;
+                self.connections = i
+            }
+            "retries" => {
+                control.set_retries(i as u8)?;
+                self.retries = i
+            }
+            "speed" => {
+                control.set_rate(None, [0, 1, 2, 5, 10, 20][i] * 1_000_000)?;
+                self.speed = i
+            }
+            "close" => {
+                self.keep = i == 1;
+                cx.set_quit_mode(if self.keep {
+                    QuitMode::Explicit
+                } else {
+                    QuitMode::LastWindowClosed
+                })
+            }
+            _ => return Err(Fault::Invalid),
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Pages;
+    use super::{Limits, Pages, t};
     #[test]
     fn overview_reserves_ten_rows_regardless_of_task_count() {
         let mut pages = Pages::default();
@@ -203,5 +316,16 @@ mod tests {
         assert!(pages.show_overview(35.));
         pages.overview = 2;
         assert!(!pages.show_overview(80.));
+    }
+    #[test]
+    fn download_defaults_match_engine_and_hide_unavailable_tray() {
+        let controls = Limits::new(false).controls();
+        assert_eq!(controls.len(), 4);
+        let values: Vec<_> = controls
+            .iter()
+            .map(|(_, _, choices, index)| choices[*index])
+            .collect();
+        assert_eq!(values, ["3", "4", "5", t::UNLIMITED]);
+        assert_eq!(Limits::new(true).controls().len(), 5);
     }
 }

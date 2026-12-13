@@ -23,6 +23,9 @@ impl Controller {
     pub fn set_retries(&self, n: u8) -> Result<(), Fault> {
         self.handle.set_retries(n)
     }
+    pub fn set_connections(&self, n: u8) -> Result<(), Fault> {
+        self.handle.set_connections(n)
+    }
     pub fn set_parallel(&self, count: u8) -> Result<(), Fault> {
         self.handle.set_parallel(count)
     }
