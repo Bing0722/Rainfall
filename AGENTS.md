@@ -50,7 +50,7 @@ Rainfall 是一个 Windows 桌面下载器：把一个 URL 变成稳定、可断
 | 工具链 | Rust stable、Edition 2024、MSVC x64、Cargo workspace | 根包与六个库共用 `workspace.package` 与依赖表；应用提交 `Cargo.lock` |
 | 桌面 | `gpui-kit` 0.13 | 唯一 GUI 入口；表格复用选择、焦点与虚拟化，只定制进度单元格 |
 | 网络 | Tokio 多线程运行时 + `reqwest` 异步客户端，Windows 优先 native-tls | 关闭自动解压、隐式重试与自动跳转；TLS 与代理以锁定版本复核 |
-| 磁盘 | 标准库文件 + 有界阻塞工作队列 | 每任务一个逻辑写入者，串行定位与写入 |
+| 磁盘 | 标准库文件 + 有界阻塞工作队列，fs2 / winapi-util | 每任务一个逻辑写入者，串行定位与写入；预检空间与文件身份 |
 | 任务库 | `rusqlite` + bundled SQLite，单线程持有连接 | 段与任务状态必须同一事务；不引入 ORM 或第二套连接池 |
 | 配置 / 诊断 | `serde` / `serde_json`、`thiserror`、`tracing` | 低频设置与高频检查点分离；库保留类型化错误 |
 | 完整性 | `sha2` | 仅在有可信整文件摘要时流式核验 |
@@ -104,7 +104,7 @@ main → storage → domain
 | `app` | 控制器、运行时生命周期、设置、托盘、通知、单实例 | 根据界面显示值推算可续传位置 |
 | `engine` | 调度器、探测与传输、写入顺序、重试、`TaskStore` 接口 | 引用 GPUI 或具体数据库 |
 | `storage` | SQLite 连接、迁移、批量事务 | 反向依赖引擎 |
-| `domain` / `core` | 纯状态与快照 / 值类型、路径规则、格式与错误 | 在领域计算中访问系统资源 |
+| `domain` / `core` | 纯状态与快照 / 值类型、路径规则、文件名解码（percent-encoding）、格式与错误 | 在领域计算中访问系统资源 |
 
 - **仓储适配**由 `main` 定义本地包装类型：包装 `storage` 的仓储并实现 `engine` 的 `TaskStore`，交给 `app` 注入。这样满足 Rust 孤儿规则，`storage` 只需理解 `domain` 的记录。
 - `app` 向 `ui` 提供命令与只读视图类型；`ui` 不反向调用引擎。

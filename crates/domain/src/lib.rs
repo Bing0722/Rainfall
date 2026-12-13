@@ -1,4 +1,5 @@
 //! Task state and segment invariants.
+pub use rainfall_core::download_name;
 mod state;
 pub use state::{TaskState, TaskStateMachine};
 mod segments;

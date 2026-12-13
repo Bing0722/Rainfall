@@ -6,6 +6,28 @@
 
 ## [Unreleased]
 
+## [0.5.12] - 2026-12-13
+
+- feat(engine): 独占创建并核验 Windows 下载目标
+
+变更文件：新增 1、修改 14、删除 0
+
+- 新增 `crates/engine/src/target.rs`
+- 修改 `AGENTS.md`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/core/Cargo.toml`
+- 修改 `crates/core/src/lib.rs`
+- 修改 `crates/domain/Cargo.toml`
+- 修改 `crates/domain/src/lib.rs`
+- 修改 `crates/engine/Cargo.toml`
+- 修改 `crates/engine/src/lib.rs`
+- 修改 `"docs/01-\346\212\200\346\234\257\346\240\210.md"`
+- 修改 `"docs/02-\346\200\273\344\275\223\346\236\266\346\236\204.md"`
+- 修改 `"docs/03-\351\242\206\345\237\237\346\250\241\345\236\213.md"`
+
 ## [0.5.11] - 2026-12-13
 
 - feat(engine): 校验单流续传响应后按绝对偏移写入

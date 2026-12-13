@@ -1,0 +1,174 @@
+//! Blocking operations. Keep the verified handle open until the writer drains.
+use rainfall_domain::{TaskRecord, download_name};
+use std::{
+    fs::{File, OpenOptions},
+    io,
+    path::Path,
+    time::SystemTime,
+};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum TargetError {
+    #[error("target missing, changed or replaced")]
+    Changed,
+    #[error("not enough free space")]
+    NoSpace,
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+fn identity(file: &File) -> io::Result<String> {
+    #[cfg(windows)]
+    {
+        let info = winapi_util::file::information(file)?;
+        Ok(format!(
+            "{}:{}:{:?}",
+            info.volume_serial_number(),
+            info.file_index(),
+            info.creation_time()
+        ))
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let m = file.metadata()?;
+        Ok(format!("{}:{}", m.dev(), m.ino()))
+    }
+}
+
+fn options() -> OpenOptions {
+    let mut options = File::options();
+    options.read(true).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_READ denies replacement or concurrent writes while active.
+        options.share_mode(1);
+    }
+    options
+}
+
+fn preflight(directory: &Path, remaining: Option<i64>) -> Result<(), TargetError> {
+    if let Some(n) = remaining
+        && (fs2::available_space(directory)? as i128) * 100 < i128::from(n) * 105
+    {
+        return Err(TargetError::NoSpace);
+    }
+    Ok(())
+}
+
+fn fallback() -> String {
+    let date = httpdate::fmt_http_date(SystemTime::now());
+    let month = "JanFebMarAprMayJunJulAugSepOctNovDec"
+        .find(&date[8..11])
+        .unwrap_or_default()
+        / 3
+        + 1;
+    format!(
+        "download-{}{:02}{}-{}",
+        &date[12..16],
+        month,
+        &date[5..7],
+        date[17..25].replace(':', "")
+    )
+}
+
+/// Called only after the scheduler has durably committed a zero-offset run.
+pub fn reserve(task: &mut TaskRecord, disposition: &str, tail: &str) -> Result<File, TargetError> {
+    let directory = Path::new(&task.directory).canonicalize()?;
+    preflight(&directory, task.segments.total())?;
+    let default = fallback();
+    for index in 0..=u32::MAX {
+        let name = download_name(&task.name, disposition, tail, &default, index);
+        let path = directory.join(&name);
+        let path = path
+            .to_str()
+            .ok_or(io::Error::from(io::ErrorKind::InvalidInput))?;
+        let file = match options().create_new(true).open(path) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            result => result?,
+        };
+        task.identity = Some(identity(&file)?);
+        task.path = Some(path.to_owned());
+        task.name = name;
+        if let Some(n) = task.segments.total() {
+            file.set_len(n as u64)?
+        }
+        return Ok(file);
+    }
+    Err(io::Error::from(io::ErrorKind::AlreadyExists).into())
+}
+
+pub fn verify(task: &TaskRecord) -> Result<(), TargetError> {
+    let path = task.path.as_deref().ok_or(TargetError::Changed)?;
+    let file = File::open(path).map_err(|_| TargetError::Changed)?;
+    check(task, &file)
+}
+
+fn check(task: &TaskRecord, file: &File) -> Result<(), TargetError> {
+    let meta = file.metadata()?;
+    let expected = task
+        .segments
+        .total()
+        .unwrap_or_else(|| task.segments.downloaded());
+    if !meta.is_file()
+        || task.identity.as_ref() != Some(&identity(file)?)
+        || meta.len() != expected as u64
+    {
+        return Err(TargetError::Changed);
+    }
+    Ok(())
+}
+
+pub fn reopen(task: &TaskRecord) -> Result<File, TargetError> {
+    let path = Path::new(task.path.as_deref().ok_or(TargetError::Changed)?);
+    let file = options().open(path).map_err(|_| TargetError::Changed)?;
+    check(task, &file)?;
+    preflight(
+        path.parent().ok_or(TargetError::Changed)?,
+        task.segments
+            .total()
+            .map(|n| n - task.segments.downloaded()),
+    )?;
+    Ok(file)
+}
+
+#[test]
+fn independent_claims_and_replacement_guard() {
+    let dir = std::env::temp_dir().join(format!("rainfall-target-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let task = TaskRecord::queued(
+        1,
+        0,
+        String::new(),
+        dir.to_str().unwrap().to_owned(),
+        "test.bin".into(),
+    );
+    let claim = || {
+        let mut record = task.clone();
+        record.segments = crate::SegmentPlanner::default()
+            .plan(Some(3), false, false)
+            .unwrap();
+        drop(reserve(&mut record, "", "").unwrap());
+        record
+    };
+    let (a, b) = std::thread::scope(|scope| {
+        let one = scope.spawn(claim);
+        let two = claim();
+        (one.join().unwrap(), two)
+    });
+    assert_ne!(a.name, b.name);
+    drop(reopen(&a).unwrap());
+    let path = a.path.as_ref().unwrap();
+    let moved = dir.join("moved");
+    std::fs::rename(path, &moved).unwrap();
+    assert!(verify(&a).is_err());
+    std::fs::write(path, b"new").unwrap();
+    assert!(reopen(&a).is_err());
+    assert_eq!(std::fs::read(path).unwrap(), b"new");
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_file(moved).unwrap();
+    std::fs::remove_file(b.path.unwrap()).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}

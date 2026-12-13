@@ -8,4 +8,5 @@ publish = false
 workspace = true
 
 [dependencies]
+rainfall_core.workspace = true
 thiserror.workspace = true
