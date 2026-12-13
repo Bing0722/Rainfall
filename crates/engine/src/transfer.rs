@@ -1,4 +1,6 @@
-//! Single-stream responses are validated before the caller opens a writer.
+//! Validate every representation before submitting its bytes to the writer.
+mod parallel;
+pub(crate) use parallel::Prepared;
 mod range;
 use crate::{
     SegmentPlanner,
@@ -49,6 +51,7 @@ impl From<reqwest::Error> for TransferError {
 }
 
 /// Reuse the pool across runs. Only the scheduler may initiate another attempt.
+#[derive(Clone)]
 pub struct HttpClient(Client);
 
 impl HttpClient {

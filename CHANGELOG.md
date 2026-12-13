@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-13
+
+- feat(engine): 按持久化段表并发下载未完成区间
+
+变更文件：新增 2、修改 8、删除 0
+
+- 新增 `crates/engine/src/transfer/parallel.rs`
+- 新增 `crates/engine/tests/stage_two.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/engine/src/scheduler.rs`
+- 修改 `crates/engine/src/transfer.rs`
+- 修改 `crates/engine/src/transfer/range.rs`
+- 修改 `"docs/04-\344\270\213\350\275\275\345\274\225\346\223\216.md"`
+
 ## [0.6.1] - 2026-12-13
 
 - fix(storage): 隔离同名异构任务库以恢复正常启动

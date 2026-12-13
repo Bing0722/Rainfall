@@ -1,9 +1,8 @@
 //! One scheduler owns all transitions and the store. Workers may only return
 //! observations for the run they were given. A stop never aborts an active write.
 use crate::{
-    SegmentPlanner,
     target::{self, TargetError},
-    transfer::{FullResponse, HttpClient, Resume, TransferError, TransferReport},
+    transfer::{HttpClient, Prepared, TransferError, TransferReport},
     writer::{Position, Run, WriteError},
 };
 use TaskState::*;
@@ -173,13 +172,13 @@ pub fn requires_restart(t: &TaskRecord) -> bool {
 
 struct Active {
     stop: Option<oneshot::Sender<()>>,
-    progress: Option<watch::Receiver<Option<Position>>>,
+    progress: Option<watch::Receiver<Vec<Option<Position>>>>,
     last: u64,
     dirty: bool,
 }
 
 enum Fact {
-    Ready(Box<(TaskRecord, File, FullResponse)>),
+    Ready(Box<(TaskRecord, File, Prepared)>),
     Drained(TransferReport),
     Failed(&'static str),
     Interrupted,
@@ -191,12 +190,18 @@ struct Scheduler<S> {
     tasks: BTreeMap<i64, TaskRecord>,
     active: HashMap<i64, Active>,
     workers: JoinSet<(Run, Fact)>,
+    limit: u8,
     client: Arc<HttpClient>,
 }
 
 impl Inbox {
     /// Run on the dedicated scheduler thread, never on the GPUI executor.
     pub async fn run(self, store: Result<impl TaskStore, Fault>) {
+        self.run_with_limit(store, 4).await
+    }
+
+    /// Limit simultaneous requests per task without repartitioning restored maps.
+    pub async fn run_with_limit(self, store: Result<impl TaskStore, Fault>, limit: u8) {
         let events = self.events.clone();
         let result = async {
             let mut scheduler = Scheduler {
@@ -205,6 +210,7 @@ impl Inbox {
                 tasks: BTreeMap::new(),
                 active: HashMap::new(),
                 workers: JoinSet::new(),
+                limit,
                 client: Arc::new(HttpClient::new().map_err(|_| Fault::Worker)?),
             };
             scheduler.restore()?;
@@ -338,8 +344,9 @@ impl<S: TaskStore> Scheduler<S> {
                 },
             );
             let client = self.client.clone();
+            let limit = self.limit;
             self.workers
-                .spawn(async move { (run, prepare(client, t, rx).await) });
+                .spawn(async move { (run, prepare(client, t, rx, limit).await) });
         }
         Ok(())
     }
@@ -348,19 +355,24 @@ impl<S: TaskStore> Scheduler<S> {
         let mut batch = Vec::new();
         for (&id, active) in &mut self.active {
             let t = self.tasks.get_mut(&id).ok_or(Fault::Worker)?;
-            if let Some(rx) = &mut active.progress
-                && let Some(pos) = *rx.borrow_and_update()
-                && pos.run.task_id == id
-                && pos.run.generation == t.generation
-                && pos.sequence > active.last
-            {
-                t.segments
-                    .acknowledge(0, pos.offset)
-                    .map_err(|_| Fault::Worker)?;
-                stamp(t);
-                active.last = pos.sequence;
-                active.dirty = true;
-                let _ = self.inbox.events.send(Event::Changed(t.clone()));
+            if let Some(rx) = &mut active.progress {
+                let previous = active.last;
+                for pos in rx.borrow_and_update().iter().flatten() {
+                    if pos.run.task_id == id
+                        && pos.run.generation == t.generation
+                        && pos.sequence > previous
+                    {
+                        t.segments
+                            .acknowledge(pos.segment, pos.offset)
+                            .map_err(|_| Fault::Worker)?;
+                        active.last = active.last.max(pos.sequence);
+                    }
+                }
+                if active.last > previous {
+                    stamp(t);
+                    active.dirty = true;
+                    let _ = self.inbox.events.send(Event::Changed(t.clone()));
+                }
             }
             if flush && active.dirty {
                 active.dirty = false;
@@ -396,10 +408,11 @@ impl<S: TaskStore> Scheduler<S> {
                 t.segments = info.segments;
                 t.validator = info.validator;
                 if !stopping {
+                    let count = t.segments.rows().len();
                     transition(&mut t, Downloading);
                     self.commit(t, false)?;
                     let (stop, rx) = oneshot::channel();
-                    let (tx, progress) = watch::channel(None);
+                    let (tx, progress) = watch::channel(vec![None; count]);
                     self.active.insert(
                         id,
                         Active {
@@ -412,7 +425,7 @@ impl<S: TaskStore> Scheduler<S> {
                     self.workers.spawn(async move {
                         let result = response
                             .save_controlled(run, file, rx, |pos| {
-                                tx.send_replace(Some(pos));
+                                tx.send_modify(|rows| rows[pos.segment] = Some(pos));
                             })
                             .await;
                         (
@@ -509,50 +522,17 @@ fn reason(error: &TransferError) -> &'static str {
     }
 }
 
-async fn prepare(client: Arc<HttpClient>, mut t: TaskRecord, stop: oneshot::Receiver<()>) -> Fact {
-    let resume = if t.path.is_some() {
-        match (
-            t.final_url.as_deref(),
-            t.validator.as_deref(),
-            t.segments.total(),
-        ) {
-            (Some(final_url), Some(validator), Some(total)) => Some(Resume {
-                final_url,
-                validator,
-                total,
-                offset: t.segments.downloaded(),
-            }),
-            _ => return Fact::Failed("restart"),
-        }
-    } else {
-        None
-    };
-    let response = tokio::select! {
+async fn prepare(
+    client: Arc<HttpClient>,
+    mut t: TaskRecord,
+    stop: oneshot::Receiver<()>,
+    limit: u8,
+) -> Fact {
+    let (response, disposition, tail) = tokio::select! {
         biased;
         _=stop=>return Fact::Interrupted,
-        result=client.open_single(&t.url,resume)=>match result{Ok(response)=>response,Err(e)=>return Fact::Failed(reason(&e))},
+        result=client.prepare(&mut t,limit)=>match result{Ok(response)=>response,Err(e)=>return Fact::Failed(reason(&e))},
     };
-    let tail = response
-        .final_url()
-        .path()
-        .rsplit('/')
-        .next()
-        .unwrap_or_default()
-        .to_owned();
-    let disposition = response
-        .headers()
-        .get(reqwest::header::CONTENT_DISPOSITION)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default()
-        .to_owned();
-    t.final_url = Some(response.final_url().to_string());
-    t.validator = response.validator().map(str::to_owned);
-    if t.path.is_none() {
-        let Ok(map) = SegmentPlanner::default().plan(response.total(), false, false) else {
-            return Fact::Failed("http");
-        };
-        t.segments = map;
-    }
     match task::spawn_blocking(move || {
         let file = if t.path.is_some() {
             target::reopen(&t)

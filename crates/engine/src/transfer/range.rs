@@ -9,6 +9,13 @@ pub struct Resume<'a> {
     pub validator: &'a str,
 }
 
+pub(super) struct Proof {
+    pub url: Url,
+    pub total: i64,
+    pub token: String,
+    pub headers: HeaderMap,
+}
+
 fn single(headers: &HeaderMap, key: HeaderName) -> Option<&str> {
     let mut values = headers.get_all(key).iter();
     let first = values.next()?.to_str().ok()?;
@@ -60,7 +67,7 @@ fn range_total(response: &Response, start: i64, end: i64) -> Option<i64> {
 }
 
 impl HttpClient {
-    async fn probe(&self, address: &str) -> Result<Option<(Url, i64, String)>, TransferError> {
+    pub(super) async fn probe(&self, address: &str) -> Result<Option<Proof>, TransferError> {
         let _ = timeout(
             Duration::from_secs(3),
             self.request(address, Method::HEAD, None),
@@ -77,7 +84,12 @@ impl HttpClient {
         }
         Ok(range_total(&response, 0, 0)
             .zip(validator(response.headers()))
-            .map(|(total, token)| (response.url().clone(), total, token.to_owned())))
+            .map(|(total, token)| Proof {
+                url: response.url().clone(),
+                total,
+                token: token.to_owned(),
+                headers: response.headers().clone(),
+            }))
     }
 
     pub async fn open_single(
@@ -86,9 +98,23 @@ impl HttpClient {
         resume: Option<Resume<'_>>,
     ) -> Result<FullResponse, TransferError> {
         let proof = self.probe(address).await?;
+        self.single_with_proof(address, resume, proof).await
+    }
+
+    pub(super) async fn single_with_proof(
+        &self,
+        address: &str,
+        resume: Option<Resume<'_>>,
+        proof: Option<Proof>,
+    ) -> Result<FullResponse, TransferError> {
         let Some(old) = resume else {
             let mut full = self.open_full(address).await?;
-            if let Some((url, n, token)) = proof
+            if let Some(Proof {
+                url,
+                total: n,
+                token,
+                ..
+            }) = proof
                 && full.final_url() == &url
                 && full.total == Some(n)
                 && validator(full.headers()) == Some(&token)
@@ -97,7 +123,13 @@ impl HttpClient {
             }
             return Ok(full);
         };
-        let Some((url, n, token)) = proof else {
+        let Some(Proof {
+            url,
+            total: n,
+            token,
+            ..
+        }) = proof
+        else {
             return Err(TransferError::Restart);
         };
         if url.as_str() != old.final_url
@@ -108,9 +140,29 @@ impl HttpClient {
         {
             return Err(TransferError::Restart);
         }
-        let bytes = format!("bytes={}-{}", old.offset, n - 1);
         let response = self
-            .request(address, Method::GET, Some((&bytes, Some(&token))))
+            .range_request(address, &url, &token, n, old.offset, n)
+            .await?;
+        Ok(FullResponse {
+            response,
+            total: Some(n),
+            offset: old.offset,
+            validator: Some(token),
+        })
+    }
+
+    pub(super) async fn range_request(
+        &self,
+        address: &str,
+        url: &Url,
+        token: &str,
+        n: i64,
+        start: i64,
+        end: i64,
+    ) -> Result<Response, TransferError> {
+        let bytes = format!("bytes={start}-{}", end - 1);
+        let response = self
+            .request(address, Method::GET, Some((&bytes, Some(token))))
             .await?;
         match response.status() {
             StatusCode::RANGE_NOT_SATISFIABLE => {
@@ -122,18 +174,13 @@ impl HttpClient {
             StatusCode::PARTIAL_CONTENT => {}
             status => return Err(TransferError::Status(status)),
         }
-        if response.url() != &url
-            || range_total(&response, old.offset, n - 1) != Some(n)
-            || validator(response.headers()) != Some(&token)
+        if response.url() != url
+            || range_total(&response, start, end - 1) != Some(n)
+            || validator(response.headers()) != Some(token)
         {
             return Err(TransferError::Restart);
         }
-        Ok(FullResponse {
-            response,
-            total: Some(n),
-            offset: old.offset,
-            validator: Some(token),
-        })
+        Ok(response)
     }
 }
 
