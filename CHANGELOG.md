@@ -6,6 +6,26 @@
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-13
+
+- feat(engine): 串行写入有界队列中的数据块
+
+变更文件：新增 2、修改 11、删除 0
+
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `CHANGELOG.md`
+- 修改 `crates/engine/Cargo.toml`
+- 修改 `crates/engine/src/lib.rs`
+- 新增 `crates/engine/src/writer/tests.rs`
+- 新增 `crates/engine/src/writer.rs`
+- 修改 `docs/01-技术栈.md`
+- 修改 `docs/02-总体架构.md`
+- 修改 `docs/04-下载引擎.md`
+- 修改 `docs/06-工程与交付.md`
+- 修改 `docs/07-设计决策.md`
+- 修改 `VERSION`
+
 ## [0.5.4] - 2026-12-13
 
 - feat(engine): 按安全续传条件规划分段
