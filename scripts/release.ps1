@@ -32,7 +32,13 @@ param(
   [string[]]$Path,
 
   [switch]$Push,
+
+  # 打 vX.Y.Z 标签。默认不打：常规工作单元只提交，标签留给可交付的发布点。
+  [switch]$Tag,
+
+  # 显式表示"本次不打标签"。保留旧写法兼容，默认已是此行为。
   [switch]$NoTag,
+
   [switch]$SkipChecks,
   [switch]$AllowEmpty,
   [switch]$DryRun
@@ -164,7 +170,7 @@ $tagName = "v$newVersion"
 Info "版本：$currentVersion -> $newVersion（$effectiveBump，类型 $type）"
 
 $tagList = Git tag --list $tagName
-if ($tagList.Code -eq 0 -and (($tagList.Output -join '') -replace '\s', '') -eq $tagName) {
+if ($Tag -and $tagList.Code -eq 0 -and (($tagList.Output -join '') -replace '\s', '') -eq $tagName) {
   Fail "标签 $tagName 已存在，拒绝覆盖。请指定更高版本，例如 -Bump minor。"
 }
 
@@ -321,7 +327,8 @@ if ($DryRun) {
   $body = @("版本：$currentVersion -> $newVersion（$effectiveBump）", "变更：$counts")
   Info '（DryRun）将提交的信息：'
   Write-Host ($firstLine + "`n`n" + ($body -join "`n")) -ForegroundColor DarkGray
-  Info "（DryRun）将创建标签：$tagName"
+  if ($Tag) { Info "（DryRun）将创建标签：$tagName" }
+  else { Info "（DryRun）不打标签（常规工作单元）；需要发布点时加 -Tag。" }
   Ok 'DryRun 结束，未落盘。'
   exit 0
 }
@@ -384,10 +391,14 @@ try {
   $short = (Git log -1 --pretty=format:%h).Output -join ''
   Ok "已提交 $short  $firstLine"
 
-  if (-not $NoTag) {
-    $tag = Git tag -a $tagName -m "$tagName - $firstLine"
-    if ($tag.Code -ne 0) { Fail "打标签失败：$($tag.Output -join "`n")" }
-    Ok "已创建标签 $tagName"
+  if ($Tag) {
+    # 变量名不能叫 $tag：PowerShell 变量名大小写不敏感，会覆盖 [switch]$Tag 参数
+    $tagResult = Git tag -a $tagName -m "$tagName - $firstLine"
+    if ($tagResult.Code -ne 0) { Fail "打标签失败：$($tagResult.Output -join "`n")" }
+    Ok "已创建标签 $tagName（发布点）"
+  }
+  else {
+    Info "未打标签。这是常规工作单元提交；需要发布点时加 -Tag。"
   }
 
   if ($Push) {
@@ -396,18 +407,18 @@ try {
     if ($remote.Count -eq 0) { Fail '未配置远程仓库，无法推送。先执行 git remote add origin <url>。' }
     $p1 = Git push -u origin $branch
     if ($p1.Code -ne 0) { Fail "推送分支失败：$($p1.Output -join "`n")" }
-    if (-not $NoTag) {
+    if ($Tag) {
       $p2 = Git push origin $tagName
       if ($p2.Code -ne 0) { Fail "推送标签失败：$($p2.Output -join "`n")" }
     }
     Ok "已推送到 $($remote[0])/$branch"
   }
   else {
-    Info "未推送。需要时执行：git push -u origin <branch> 与 git push origin $tagName"
+    Info "未推送。需要时执行：git push -u origin <branch>"
   }
 }
 finally {
   if (Test-Path -LiteralPath $msgFile) { Remove-Item -LiteralPath $msgFile -Force -ErrorAction SilentlyContinue }
 }
 
-Ok "完成：$tagName"
+Ok "完成：v$newVersion"

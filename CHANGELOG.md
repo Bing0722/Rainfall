@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-13
+
+- feat(process): 区分工作单元提交与发布点标签
+
+变更文件：新增 0、修改 5、删除 0
+
+- 修改 `AGENTS.md`
+- 修改 `CHANGELOG.md`
+- 修改 `README.md`
+- 修改 `VERSION`
+- 修改 `scripts/release.ps1`
+
 ## [0.4.0] - 2026-12-13
 
 - feat(ui): 按 Argus 重写界面结构与动效规格

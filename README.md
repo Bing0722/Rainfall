@@ -20,13 +20,17 @@ Windows 桌面下载器，使用 Rust + [`gpui-kit`](https://gpui-kit.com) 编�
 
 ## 提交与版本
 
-每次改动都要升版本、自动提交并打标签，用同一个入口：
+**每完成一个工作单元就提交一次**，不要攒到最后。一个工作单元 = 一句话说得清、能单独回退、能单独评审的改动。同一份设计文档的多轮推进，每一轮都是独立提交：
 
 ```powershell
-.\scripts\release.cmd -Message "fix(engine): 校验短写并回滚进度"
+# 工作单元：只提交，不打标签
+.\scripts\release.cmd -Message "docs(ui): 确定窗口四区结构"
+
+# 发布点：提交并打标签
+.\scripts\release.cmd -Message "feat(ui): 完成下载页界面" -Tag
 ```
 
-`-Bump auto`（默认）按提交类型推断版本：`feat` → minor，带 `!` → major，其余 → patch。脚本会同步 `VERSION`、`Cargo.toml`、`CHANGELOG.md`，然后提交并打 `vX.Y.Z` 标签。详见 `AGENTS.md` 第 7 节。
+`-Bump auto`（默认）按提交类型推断版本：`feat` → minor，带 `!` → major，其余 → patch。脚本会同步 `VERSION`、`Cargo.toml`、`CHANGELOG.md`，然后提交。**标签默认不打**——版本号追踪每一步，标签只标记值得交付的发布点。详见 `AGENTS.md` §6.1 与 §7。
 
 ## 目录
 
