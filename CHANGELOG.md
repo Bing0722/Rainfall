@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-13
+
+- feat(domain): 校验分段检查点与绝对进度
+
+变更文件：新增 1、修改 7、删除 0
+
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `CHANGELOG.md`
+- 修改 `crates/domain/Cargo.toml`
+- 修改 `crates/domain/src/lib.rs`
+- 新增 `crates/domain/src/segments.rs`
+- 修改 `docs/03-领域模型.md`
+- 修改 `VERSION`
+
 ## [0.5.2] - 2026-12-13
 
 - feat(domain): 实现任务状态迁移判定
