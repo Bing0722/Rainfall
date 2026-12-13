@@ -43,6 +43,9 @@ pub enum Fault {
 pub trait TaskStore: Send + 'static {
     fn load(&mut self) -> Result<Vec<TaskRecord>, Fault>;
     fn save(&mut self, tasks: &[TaskRecord]) -> Result<(), Fault>;
+    fn remove(&mut self, _: &TaskRecord) -> Result<(), Fault> {
+        Err(Fault::Storage)
+    }
     fn clean_exit(&mut self, now: i64) -> Result<(), Fault>;
 }
 
@@ -69,6 +72,7 @@ impl Spec {
 #[derive(Debug)]
 enum Command {
     Create(Spec, Priority),
+    Remove(i64),
     Parallel(u8),
     Connections(u8),
     Retries(u8),
@@ -79,6 +83,7 @@ enum Command {
 #[derive(Debug)]
 pub enum Event {
     Loaded(Vec<TaskRecord>),
+    Removed(i64),
     Created(TaskRecord),
     Changed(TaskRecord),
     Error(Fault),
@@ -128,6 +133,9 @@ impl Handle {
             return Err(Fault::Invalid);
         }
         send(&self.commands, Command::Parallel(count))
+    }
+    pub fn remove(&self, id: i64) -> Result<(), Fault> {
+        send(&self.commands, Command::Remove(id))
     }
     pub fn pause(&self, id: i64) -> Result<(), Fault> {
         send(&self.pause, id)
@@ -220,6 +228,8 @@ struct Scheduler<S> {
     tasks: BTreeMap<i64, TaskRecord>,
     active: HashMap<i64, Active>,
     workers: JoinSet<(Run, Fact)>,
+    pending_removal: std::collections::HashSet<i64>,
+    last_id: i64,
     parallel: usize,
     retry_limit: u8,
     budgets: HashMap<i64, retry::Budget>,
@@ -243,6 +253,8 @@ impl Inbox {
                 tasks: BTreeMap::new(),
                 active: HashMap::new(),
                 workers: JoinSet::new(),
+                pending_removal: Default::default(),
+                last_id: 0,
                 parallel: 3,
                 retry_limit: 5,
                 budgets: HashMap::new(),
@@ -271,6 +283,7 @@ impl<S: TaskStore> Scheduler<S> {
                 stamp(&mut t);
                 changed.push(t.clone());
             }
+            self.last_id = self.last_id.max(t.id);
             self.tasks.insert(t.id, t);
         }
         if !changed.is_empty() {
@@ -298,8 +311,24 @@ impl<S: TaskStore> Scheduler<S> {
         Ok(())
     }
 
+    fn remove(&mut self, id: i64) -> Result<(), Fault> {
+        let Some(t) = self.tasks.get(&id) else {
+            return Ok(());
+        };
+        if self.active.contains_key(&id) {
+            self.pending_removal.insert(id);
+            return self.pause(id);
+        }
+        self.store.remove(t)?;
+        self.client.limiter().set(Some(id), 0);
+        self.tasks.remove(&id);
+        self.budgets.remove(&id);
+        let _ = self.inbox.events.send(Event::Removed(id));
+        Ok(())
+    }
     fn command(&mut self, cmd: Command) -> Result<(), Fault> {
         match cmd {
+            Command::Remove(id) => self.remove(id),
             Command::Rate(id, rate) => {
                 if id.is_none_or(|id| self.tasks.contains_key(&id)) {
                     self.client.limiter().set(id, rate);
@@ -321,7 +350,8 @@ impl<S: TaskStore> Scheduler<S> {
                 Ok(())
             }
             Command::Create(spec, priority) => {
-                let id = self.tasks.last_key_value().map_or(1, |(&id, _)| id + 1);
+                self.last_id = self.last_id.checked_add(1).ok_or(Fault::Storage)?;
+                let id = self.last_id;
                 let mut t = TaskRecord::queued(id, now(), spec.url, spec.directory, spec.name);
                 t.priority = priority;
                 if !spec.immediate {
@@ -477,6 +507,10 @@ impl<S: TaskStore> Scheduler<S> {
             return Ok(());
         };
         self.active.remove(&id);
+        if self.pending_removal.remove(&id) {
+            drop(fact);
+            return self.remove(id);
+        }
         let stopping = t.state == Pausing;
         let mut error = None;
         let mut transfer = None;

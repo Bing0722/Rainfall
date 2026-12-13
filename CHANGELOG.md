@@ -6,6 +6,29 @@
 
 ## [Unreleased]
 
+## [0.6.12] - 2026-12-13
+
+- feat(engine): 排空活动写入后安全移除任务记录
+
+变更文件：新增 0、修改 16、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/desktop.rs`
+- 修改 `crates/app/src/lib.rs`
+- 修改 `crates/engine/src/scheduler.rs`
+- 修改 `crates/engine/src/scheduler/tests.rs`
+- 修改 `crates/storage/src/lib.rs`
+- 修改 `crates/storage/src/tests.rs`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/list.rs`
+- 修改 `"docs/03-\351\242\206\345\237\237\346\250\241\345\236\213.md"`
+- 修改 `src/lib.rs`
+
 ## [0.6.11] - 2026-12-13
 
 - feat(ui): 在设置页调整下载调度参数

@@ -51,6 +51,9 @@ impl Controller {
             immediate,
         })
     }
+    pub fn remove(&self, id: i64) -> Result<(), Fault> {
+        self.handle.remove(id)
+    }
     pub fn pause(&self, id: i64) -> Result<(), Fault> {
         self.handle.pause(id)
     }
@@ -158,6 +161,9 @@ impl Row {
     pub fn error(&self) -> Option<&str> {
         self.record.error.as_deref()
     }
+    pub fn can_remove(&self) -> bool {
+        self.state() != Pausing
+    }
     pub fn can_pause(&self) -> bool {
         matches!(self.state(), Queued | Probing | Downloading | WaitingRetry)
     }
@@ -174,6 +180,7 @@ impl Row {
 
 #[derive(Debug)]
 pub enum Update {
+    Removed(i64),
     Loaded(Vec<Row>),
     Changed { row: Row, created: bool },
     Error(Fault),
@@ -209,6 +216,10 @@ impl Feed {
         let event = self.events.recv().await?;
         let created = matches!(event, Event::Created(_));
         Some(match event {
+            Event::Removed(id) => {
+                self.samples.remove(&id);
+                Update::Removed(id)
+            }
             Event::Loaded(records) => {
                 Update::Loaded(records.into_iter().map(|r| self.row(r)).collect())
             }
@@ -245,6 +256,7 @@ fn command_availability_ignores_pausing() {
             row.can_pause(),
             matches!(state, Queued | Probing | Downloading | WaitingRetry)
         );
+        assert_eq!(row.can_remove(), state != Pausing);
         assert_eq!(row.can_resume(), matches!(state, Paused | Failed));
     }
 }

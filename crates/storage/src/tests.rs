@@ -122,3 +122,25 @@ fn unknown_or_newer_database_is_not_bypassed() {
         std::fs::remove_dir(directory).unwrap();
     }
 }
+
+#[test]
+fn removal_is_generation_checked_and_cascades() {
+    let path = path("remove");
+    let mut db = TaskRepository::open(&path).unwrap();
+    let mut t = TaskRecord::queued(1, 0, String::new(), String::new(), String::new());
+    db.save(&[t.clone()]).unwrap();
+    let old = t.clone();
+    t.generation += 1;
+    db.save(&[t.clone()]).unwrap();
+    assert!(matches!(db.remove(&old), Err(StorageError::Stale)));
+    db.remove(&t).unwrap();
+    assert!(db.load().unwrap().is_empty());
+    assert_eq!(
+        db.db
+            .query_row("SELECT count(*) FROM segments", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    drop(db);
+    cleanup(&path)
+}

@@ -12,18 +12,26 @@ pub enum Action {
 #[derive(Default)]
 struct Snapshot {
     rows: HashMap<i64, Row>,
+    removed: std::collections::HashSet<i64>,
     loaded: bool,
     fault: Option<Fault>,
 }
 impl Snapshot {
     fn apply(&mut self, event: &Update) -> bool {
         match event {
+            Update::Removed(id) => {
+                self.rows.remove(id);
+                self.removed.insert(*id);
+            }
             Update::Loaded(rows) => {
                 self.rows = rows.iter().map(|r| (r.id(), r.clone())).collect();
                 self.loaded = true;
                 self.fault = None;
             }
             Update::Changed { row, .. } => {
+                if self.removed.contains(&row.id()) {
+                    return false;
+                }
                 if self
                     .rows
                     .get(&row.id())
@@ -248,6 +256,9 @@ fn restored_window_gets_latest_generation_before_deltas() {
     assert!(snapshot.apply(&change(2, 3, 85)));
     assert!(matches!(&initial[..],[Update::Loaded(rows)] if rows[0].downloaded()==45));
     assert!(matches!(&snapshot.snapshot()[..],[Update::Loaded(rows)] if rows[0].downloaded()==85));
+    snapshot.apply(&Update::Removed(1));
+    assert!(!snapshot.apply(&change(2, 4, 100)));
+    assert!(snapshot.rows.is_empty());
 }
 
 /// Synthetic display events only. There is no scheduler or repository behind this controller.

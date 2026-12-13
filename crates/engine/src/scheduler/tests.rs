@@ -14,6 +14,10 @@ impl TaskStore for Store {
         *self.0.lock().unwrap() = tasks.to_vec();
         Ok(())
     }
+    fn remove(&mut self, t: &TaskRecord) -> Result<(), Fault> {
+        self.0.lock().unwrap().retain(|row| row.id != t.id);
+        Ok(())
+    }
     fn clean_exit(&mut self, _: i64) -> Result<(), Fault> {
         Ok(())
     }
@@ -271,6 +275,71 @@ async fn sustained_megabyte_per_second() {
                 assert!((900_000.0..=1_100_000.0).contains(&rate));
                 handle.pause(t.id).unwrap();
             }
+        }
+    }
+    handle.shutdown();
+    job.await.unwrap();
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn simultaneous_pause_and_remove_drains_without_reusing_id() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/sample", listener.local_addr().unwrap());
+    let (release, wait) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        for i in 0..3 {
+            let (mut socket, _) = listener.accept().unwrap();
+            let _ = BufReader::new(&socket)
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|s| !s.is_empty())
+                .count();
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 10\r\n\r\n"
+            )
+            .unwrap();
+            if i == 2 {
+                socket.write_all(b"ok").unwrap();
+                wait.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+        }
+    });
+    let store = Store::default();
+    let (handle, inbox, mut events) = channels();
+    let job = tokio::spawn(inbox.run(Ok(store.clone())));
+    handle
+        .create(Spec {
+            url,
+            immediate: true,
+            name: "pause-remove-test.bin".into(),
+            ..spec()
+        })
+        .unwrap();
+    let mut path = None;
+    loop {
+        match time::timeout(Duration::from_secs(5), events.recv())
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            Event::Changed(t) if t.state == Downloading && t.segments.downloaded() == 2 => {
+                path = t.path;
+                handle.pause(t.id).unwrap();
+                handle.remove(t.id).unwrap();
+            }
+            Event::Removed(1) => {
+                assert!(store.0.lock().unwrap().is_empty());
+                let path = path.take().unwrap();
+                assert_eq!(&std::fs::read(&path).unwrap()[..2], b"ok");
+                std::fs::remove_file(path).unwrap();
+                release.send(()).unwrap();
+                handle.create(spec()).unwrap();
+            }
+            Event::Created(t) if t.id == 2 => break,
+            _ => {}
         }
     }
     handle.shutdown();

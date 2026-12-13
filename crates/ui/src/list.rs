@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 pub struct TaskList {
     rows: BTreeMap<i64, Row>,
     visible: Vec<i64>,
+    removed: std::collections::HashSet<i64>,
     pub(super) query: String,
 }
 
@@ -54,7 +55,14 @@ impl TaskList {
     pub fn apply(&mut self, event: Update) {
         match event {
             Update::Loaded(rows) => self.rows = rows.into_iter().map(|r| (r.id(), r)).collect(),
+            Update::Removed(id) => {
+                self.rows.remove(&id);
+                self.removed.insert(id);
+            }
             Update::Changed { row, .. } => {
+                if self.removed.contains(&row.id()) {
+                    return;
+                }
                 let old = self.rows.get(&row.id());
                 if old.is_some_and(|r| r.revision() >= row.revision()) {
                     return;

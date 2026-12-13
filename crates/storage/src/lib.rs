@@ -122,6 +122,19 @@ impl TaskRepository {
         tx.commit()
     }
 
+    pub fn remove(&mut self, t: &TaskRecord) -> Result<()> {
+        let tx = self.db.transaction()?;
+        if tx.execute(
+            "DELETE FROM tasks WHERE id=?1 AND generation=?2 AND sequence<=?3",
+            params![t.id, t.generation, t.sequence],
+        )? != 1
+        {
+            return Err(StorageError::Stale);
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn clean_exit(&mut self, now: i64) -> Result<()> {
         self.db.execute(
             "UPDATE runtime SET dirty=0, clean_exit=?1 WHERE id=1",

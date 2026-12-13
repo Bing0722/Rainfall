@@ -30,6 +30,7 @@ gpui_kit::actions!(
         PauseVisible,
         ResumeVisible,
         CopyAddress,
+        RemoveRecord,
         QuitApplication,
         NewDownload,
         Find,
@@ -66,6 +67,7 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>) {
                 KeyBinding::new("f6", FocusDownloads, Some("Rainfall")),
                 KeyBinding::new("ctrl-shift-p", PauseVisible, Some("Rainfall")),
                 KeyBinding::new("f5", ResumeVisible, Some("Rainfall")),
+                KeyBinding::new("delete", RemoveRecord, Some("DataTable")),
                 KeyBinding::new("ctrl-c", CopyAddress, Some("DataTable")),
                 KeyBinding::new("ctrl-q", QuitApplication, None),
                 KeyBinding::new("ctrl-n", NewDownload, Some("Rainfall")),
@@ -263,6 +265,7 @@ impl Render for Shell {
                     cx.write_to_clipboard(ClipboardItem::new_string(row.url().to_owned()))
                 }
             }))
+            .on_action(cx.listener(|this, _: &RemoveRecord, w, cx| this.remove_record(w, cx)))
             .on_action(cx.listener(Self::clear))
             .on_action(cx.listener(Self::toggle_details))
             .on_action(cx.listener(|this, _: &ToggleTransfer, w, cx| this.toggle(w, cx)))

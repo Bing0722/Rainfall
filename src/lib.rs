@@ -20,6 +20,9 @@ impl TaskStore for Repository {
     fn save(&mut self, tasks: &[TaskRecord]) -> Result<(), Fault> {
         self.0.save(tasks).map_err(fault)
     }
+    fn remove(&mut self, t: &TaskRecord) -> Result<(), Fault> {
+        self.0.remove(t).map_err(fault)
+    }
     fn clean_exit(&mut self, now: i64) -> Result<(), Fault> {
         self.0.clean_exit(now).map_err(fault)
     }

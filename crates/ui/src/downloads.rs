@@ -271,6 +271,16 @@ impl Shell {
                             )
                             .on_click(cx.listener(|this, _, w, cx| this.command(false, w, cx))),
                     )
+                    .child(
+                        Button::new("remove")
+                            .ghost()
+                            .small()
+                            .label(t::REMOVE)
+                            .disabled(
+                                !self.ready || !selected.as_ref().is_some_and(Row::can_remove),
+                            )
+                            .on_click(cx.listener(|this, _, w, cx| this.remove_record(w, cx))),
+                    )
                     .child(div().flex_1())
                     .child(
                         Button::new("details")
@@ -417,6 +427,38 @@ pub(super) fn select(
 }
 
 impl Shell {
+    pub(super) fn remove_record(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.ready || self.pages.current != 0 || w.has_active_dialog(cx) {
+            return;
+        }
+        let Some(row) = self.selected(cx).filter(Row::can_remove) else {
+            return;
+        };
+        let weak = cx.weak_entity();
+        w.open_alert_dialog(cx, move |alert, _, _| {
+            let weak = weak.clone();
+            let id = row.id();
+            alert
+                .title(t::remove_title(row.name()))
+                .description(t::KEEP_FILE)
+                .confirm()
+                .ok_text(t::REMOVE)
+                .cancel_text(t::CANCEL)
+                .on_ok(move |_, _, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        if this
+                            .selected(cx)
+                            .is_some_and(|r| r.id() == id && r.can_remove())
+                        {
+                            this.fault = this.controller.remove(id).err();
+                            cx.notify();
+                        }
+                    });
+                    true
+                })
+        });
+    }
+
     pub(super) fn focus_downloads(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if w.has_active_dialog(cx) {
             return;

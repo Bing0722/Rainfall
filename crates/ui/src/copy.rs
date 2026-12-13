@@ -17,7 +17,7 @@ pub fn no_samples(range: usize) -> String {
     format!("最近 {} 没有下载数据", RANGES[range])
 }
 pub const SHORTCUTS: &str = "快捷键";
-pub const KEYS: [(&str, &str); 11] = [
+pub const KEYS: [(&str, &str); 12] = [
     ("切换页面", "Ctrl+1 / 2 / 3"),
     ("上一页 / 下一页", "Ctrl+Shift+Tab / Ctrl+Tab"),
     (NEW, "Ctrl+N"),
@@ -28,6 +28,7 @@ pub const KEYS: [(&str, &str); 11] = [
     ("暂停可见任务", "Ctrl+Shift+P"),
     ("继续可续传的暂停任务", "F5"),
     ("复制链接", "Ctrl+C"),
+    (REMOVE, "Del"),
     (EXIT, "Ctrl+Q"),
 ];
 
@@ -138,3 +139,8 @@ pub const RATE_OPTIONS: [&str; 6] = [
 ];
 pub const NUMBERS: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
 pub const RETRY_OPTIONS: [&str; 6] = ["0", "1", "2", "3", "4", "5"];
+pub const REMOVE: &str = "移除记录";
+pub const KEEP_FILE: &str = "将停止下载并移除这条记录，保留磁盘上的文件。";
+pub fn remove_title(name: &str) -> String {
+    format!("移除「{name}」的记录？")
+}
