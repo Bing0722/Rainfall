@@ -1,5 +1,14 @@
 use crate::{SegmentMap, TaskState};
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(i8)]
+pub enum Priority {
+    Low = -1,
+    #[default]
+    Normal = 0,
+    High = 1,
+}
+
 /// One atomic checkpoint. Only the scheduler changes the state, generation or
 /// sequence. A missing path means no destination has been reserved yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,6 +18,7 @@ pub struct TaskRecord {
     pub sequence: i64,
     pub created_at: i64,
     pub updated_at: i64,
+    pub priority: Priority,
     pub state: TaskState,
     pub url: String,
     pub final_url: Option<String>,
@@ -29,6 +39,7 @@ impl TaskRecord {
             sequence: 0,
             created_at: now,
             updated_at: now,
+            priority: Priority::Normal,
             state: TaskState::Queued,
             url,
             directory,
@@ -46,6 +57,7 @@ impl TaskRecord {
 #[test]
 fn queued_has_no_file_or_known_length() {
     let record = TaskRecord::queued(1, 0, String::new(), String::new(), String::new());
+    assert_eq!(record.priority, Priority::Normal);
     assert_eq!(record.path, None);
     assert_eq!(record.segments.total(), None);
     assert_eq!(record.segments.downloaded(), 0);

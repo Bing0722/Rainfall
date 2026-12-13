@@ -133,11 +133,11 @@ impl TaskRepository {
     pub fn save(&mut self, tasks: &[TaskRecord]) -> Result<()> {
         let tx = self.db.transaction()?;
         for t in tasks {
-            let changed=tx.execute("INSERT INTO tasks(id,generation,sequence,state,created_at,updated_at,url,final_url,directory,name,path,identity,validator,total,error)
-                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
-                ON CONFLICT(id) DO UPDATE SET generation=?2,sequence=?3,state=?4,updated_at=?6,final_url=?8,name=?10,path=?11,identity=?12,validator=?13,total=?14,error=?15
+            let changed=tx.execute("INSERT INTO tasks(id,generation,sequence,state,created_at,updated_at,url,final_url,directory,name,path,identity,validator,total,error,priority)
+                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
+                ON CONFLICT(id) DO UPDATE SET generation=?2,sequence=?3,state=?4,updated_at=?6,final_url=?8,name=?10,path=?11,identity=?12,validator=?13,total=?14,error=?15,priority=?16
                 WHERE (tasks.generation,tasks.sequence)<(?2,?3)",
-                params![t.id,t.generation,t.sequence,format!("{:?}",t.state),t.created_at,t.updated_at,t.url,t.final_url,t.directory,t.name,t.path,t.identity,t.validator,t.segments.total(),t.error])?;
+                params![t.id,t.generation,t.sequence,format!("{:?}",t.state),t.created_at,t.updated_at,t.url,t.final_url,t.directory,t.name,t.path,t.identity,t.validator,t.segments.total(),t.error,t.priority as i8])?;
             if changed != 1 {
                 return Err(StorageError::Stale);
             }
@@ -180,6 +180,12 @@ impl TaskRepository {
             tasks.push(TaskRecord {
                 id,
                 state,
+                priority: match row.get::<_, i8>("priority")? {
+                    -1 => rainfall_domain::Priority::Low,
+                    0 => rainfall_domain::Priority::Normal,
+                    1 => rainfall_domain::Priority::High,
+                    _ => return Err(StorageError::Invalid),
+                },
                 segments: map,
                 generation: row.get("generation")?,
                 sequence: row.get("sequence")?,

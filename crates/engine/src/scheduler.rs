@@ -6,8 +6,8 @@ use crate::{
     writer::{Position, Run, WriteError},
 };
 use TaskState::*;
+pub use rainfall_domain::{Priority, TaskRecord, TaskState};
 use rainfall_domain::{SegmentMap, TaskStateMachine};
-pub use rainfall_domain::{TaskRecord, TaskState};
 use std::{
     collections::{BTreeMap, HashMap},
     fs::File,
@@ -67,7 +67,8 @@ impl Spec {
 
 #[derive(Debug)]
 enum Command {
-    Create(Spec),
+    Create(Spec, Priority),
+    Parallel(u8),
     Resume(i64, bool),
 }
 
@@ -95,10 +96,19 @@ fn send<T>(tx: &mpsc::Sender<T>, cmd: T) -> Result<(), Fault> {
 
 impl Handle {
     pub fn create(&self, spec: Spec) -> Result<(), Fault> {
+        self.create_with_priority(spec, Priority::Normal)
+    }
+    pub fn create_with_priority(&self, spec: Spec, priority: Priority) -> Result<(), Fault> {
         if !spec.valid() {
             return Err(Fault::Invalid);
         }
-        send(&self.commands, Command::Create(spec))
+        send(&self.commands, Command::Create(spec, priority))
+    }
+    pub fn set_parallel(&self, count: u8) -> Result<(), Fault> {
+        if !(1..=10).contains(&count) {
+            return Err(Fault::Invalid);
+        }
+        send(&self.commands, Command::Parallel(count))
     }
     pub fn pause(&self, id: i64) -> Result<(), Fault> {
         send(&self.pause, id)
@@ -190,6 +200,7 @@ struct Scheduler<S> {
     tasks: BTreeMap<i64, TaskRecord>,
     active: HashMap<i64, Active>,
     workers: JoinSet<(Run, Fact)>,
+    parallel: usize,
     limit: u8,
     client: Arc<HttpClient>,
 }
@@ -210,6 +221,7 @@ impl Inbox {
                 tasks: BTreeMap::new(),
                 active: HashMap::new(),
                 workers: JoinSet::new(),
+                parallel: 3,
                 limit,
                 client: Arc::new(HttpClient::new().map_err(|_| Fault::Worker)?),
             };
@@ -264,9 +276,14 @@ impl<S: TaskStore> Scheduler<S> {
 
     fn command(&mut self, cmd: Command) -> Result<(), Fault> {
         match cmd {
-            Command::Create(spec) => {
+            Command::Parallel(count) => {
+                self.parallel = usize::from(count);
+                Ok(())
+            }
+            Command::Create(spec, priority) => {
                 let id = self.tasks.last_key_value().map_or(1, |(&id, _)| id + 1);
                 let mut t = TaskRecord::queued(id, now(), spec.url, spec.directory, spec.name);
+                t.priority = priority;
                 if !spec.immediate {
                     transition(&mut t, Paused)
                 }
@@ -316,12 +333,12 @@ impl<S: TaskStore> Scheduler<S> {
     }
 
     fn schedule(&mut self) -> Result<(), Fault> {
-        while self.active.len() < 3 {
+        while self.active.len() < self.parallel {
             let Some(mut t) = self
                 .tasks
                 .values()
                 .filter(|t| t.state == Queued)
-                .min_by_key(|t| (t.created_at, t.id))
+                .min_by_key(|t| (std::cmp::Reverse(t.priority), t.created_at, t.id))
                 .cloned()
             else {
                 break;

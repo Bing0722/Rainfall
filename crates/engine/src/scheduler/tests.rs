@@ -72,3 +72,60 @@ fn control_remains_available_under_load() {
     handle.pause(1).unwrap();
     handle.shutdown();
 }
+
+#[tokio::test]
+async fn capped_queue_never_preempts_and_orders_by_priority_then_fifo() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (handle, inbox, mut events) = channels();
+    let job = tokio::spawn(inbox.run(Ok(Store::default())));
+    assert_eq!(handle.set_parallel(0), Err(Fault::Invalid));
+    assert_eq!(handle.set_parallel(11), Err(Fault::Invalid));
+    handle.set_parallel(2).unwrap();
+    for priority in [
+        Priority::Normal,
+        Priority::Low,
+        Priority::Low,
+        Priority::High,
+        Priority::High,
+    ] {
+        handle
+            .create_with_priority(
+                Spec {
+                    url: format!("http://{}/", listener.local_addr().unwrap()),
+                    immediate: true,
+                    ..spec()
+                },
+                priority,
+            )
+            .unwrap();
+    }
+    let mut active = std::collections::BTreeSet::new();
+    let mut order = Vec::new();
+    loop {
+        match time::timeout(Duration::from_secs(3), events.recv())
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            Event::Changed(t) if t.state == Probing => {
+                active.insert(t.id);
+                order.push(t.id);
+                assert!(active.len() <= 2);
+                if order.len() == 5 {
+                    break;
+                }
+                if order.len() > 2 {
+                    handle.pause(t.id).unwrap()
+                }
+            }
+            Event::Created(t) if t.id == 5 => handle.pause(1).unwrap(),
+            Event::Changed(t) if t.state == Paused => {
+                active.remove(&t.id);
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(order, [1, 2, 4, 5, 3]);
+    handle.shutdown();
+    job.await.unwrap();
+}

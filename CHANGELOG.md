@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-13
+
+- feat(engine): 按优先级分配可调并发槽位
+
+变更文件：新增 0、修改 12、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/lib.rs`
+- 修改 `crates/domain/src/lib.rs`
+- 修改 `crates/domain/src/record.rs`
+- 修改 `crates/engine/src/scheduler.rs`
+- 修改 `crates/engine/src/scheduler/tests.rs`
+- 修改 `crates/storage/src/lib.rs`
+- 修改 `crates/storage/src/tests.rs`
+- 修改 `"docs/04-\344\270\213\350\275\275\345\274\225\346\223\216.md"`
+
 ## [0.6.4] - 2026-12-13
 
 - test(engine): 对比单流与四段下载的五轮中位吞吐

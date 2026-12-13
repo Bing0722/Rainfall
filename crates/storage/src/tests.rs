@@ -27,6 +27,7 @@ fn atomic_roundtrip_stale_rejection_and_dirty_exit() {
     ));
     let mut t = TaskRecord::queued(1, 0, "http://localhost/".into(), "D:/".into(), "a".into());
     t.generation = 2;
+    t.priority = rainfall_domain::Priority::High;
     t.segments.acknowledge(0, 3).unwrap();
     db.save(&[t.clone()]).unwrap();
     let mut next = t.clone();

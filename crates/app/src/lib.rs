@@ -16,6 +16,9 @@ pub struct Controller {
     downloads: String,
 }
 impl Controller {
+    pub fn set_parallel(&self, count: u8) -> Result<(), Fault> {
+        self.handle.set_parallel(count)
+    }
     pub fn downloads(&self) -> &str {
         &self.downloads
     }
