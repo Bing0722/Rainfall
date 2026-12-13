@@ -6,7 +6,7 @@ Windows 桌面下载器，使用 Rust + [`gpui-kit`](https://gpui-kit.com) 编�
 
 ## 状态
 
-已完成设计规格评审稿：[`docs/01`](docs/01-技术栈.md) 技术选型、[`docs/02`](docs/02-总体架构.md) 依赖与消息、[`docs/03`](docs/03-领域模型.md) 状态机与持久化、[`docs/04`](docs/04-下载引擎.md) 下载引擎、[`docs/05`](docs/05-界面设计.md) 界面、[`docs/06`](docs/06-工程与交付.md) 验收。尚未创建 Cargo 工作区，下一步是搭骨架并跑通单流闭环。
+已完成设计规格评审稿：[`docs/01`](docs/01-技术栈.md) 技术选型、[`docs/02`](docs/02-总体架构.md) 依赖与消息、[`docs/03`](docs/03-领域模型.md) 状态机与持久化、[`docs/04`](docs/04-下载引擎.md) 下载引擎、[`docs/05`](docs/05-界面设计.md) 界面、[`docs/06`](docs/06-工程与交付.md) 验收。已搭建 Cargo 工作区，正在实现第一阶段。可用 `cargo test --workspace` 运行测试。当前入口仅输出版本，尚无可用的桌面下载功能。
 
 ## 开工前
 

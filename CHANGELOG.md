@@ -6,6 +6,34 @@
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-13
+
+- build(workspace): 建立 Rainfall 六层工作区
+
+变更文件：新增 15、修改 6、删除 0
+
+- 修改 `AGENTS.md`
+- 新增 `Cargo.lock`
+- 新增 `Cargo.toml`
+- 修改 `CHANGELOG.md`
+- 新增 `crates/app/Cargo.toml`
+- 新增 `crates/app/src/lib.rs`
+- 新增 `crates/core/Cargo.toml`
+- 新增 `crates/core/src/lib.rs`
+- 新增 `crates/domain/Cargo.toml`
+- 新增 `crates/domain/src/lib.rs`
+- 新增 `crates/engine/Cargo.toml`
+- 新增 `crates/engine/src/lib.rs`
+- 新增 `crates/storage/Cargo.toml`
+- 新增 `crates/storage/src/lib.rs`
+- 新增 `crates/ui/Cargo.toml`
+- 新增 `crates/ui/src/lib.rs`
+- 修改 `docs/01-技术栈.md`
+- 修改 `docs/02-总体架构.md`
+- 修改 `README.md`
+- 新增 `src/main.rs`
+- 修改 `VERSION`
+
 ## [0.5.0] - 2026-12-13
 
 - feat(process): 区分工作单元提交与发布点标签
