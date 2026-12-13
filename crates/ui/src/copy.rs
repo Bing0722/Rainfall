@@ -1,6 +1,28 @@
 pub const APP: &str = "Rainfall";
 pub const SEARCH: &str = "搜索下载任务";
 pub const DOWNLOADS: &str = "下载";
+pub const PAGES: [&str; 3] = [DOWNLOADS, "统计", "设置"];
+pub const APPEARANCE: &str = "外观";
+pub const SCOPE: &str = "更改立即生效，仅在本次运行期间保留。";
+pub const THEME: &str = "主题";
+pub const THEMES: [&str; 3] = ["跟随系统", "浅色", "深色"];
+pub const DENSITY: &str = "表格密度";
+pub const DENSITIES: [&str; 3] = ["紧凑", "标准", "舒适"];
+pub const OVERVIEW: &str = "概况带";
+pub const MODES: [&str; 3] = ["自动", "始终显示", "隐藏"];
+pub const RANGES: [&str; 4] = ["5 分钟", "30 分钟", "2 小时", "24 小时"];
+pub fn no_samples(range: usize) -> String {
+    format!("最近 {} 没有下载数据", RANGES[range])
+}
+pub const SHORTCUTS: &str = "快捷键";
+pub const KEYS: [(&str, &str); 6] = [
+    ("切换页面", "Ctrl+1 / 2 / 3"),
+    ("上一页 / 下一页", "Ctrl+Shift+Tab / Ctrl+Tab"),
+    (NEW, "Ctrl+N"),
+    (SEARCH, "Ctrl+F"),
+    ("切换详情窗格", "Ctrl+I"),
+    ("设置", "Ctrl+,"),
+];
 pub const ACTIVE_COUNT: &str = "0 个进行中";
 pub const TOTAL_SPEED: &str = "总速度 0 B/s";
 pub const COLUMNS: [(&str, &str); 6] = [

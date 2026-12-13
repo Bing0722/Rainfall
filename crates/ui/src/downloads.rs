@@ -49,6 +49,17 @@ impl TableDelegate for Downloads {
             _ => col,
         }
     }
+    fn render_th(
+        &mut self,
+        index: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        div()
+            .w_full()
+            .text_color(cx.theme().foreground)
+            .child(t::COLUMNS[index].1)
+    }
     fn render_td(
         &mut self,
         _: usize,
@@ -124,7 +135,9 @@ impl Shell {
     pub(super) fn downloads(&self, w: &Window, cx: &Context<Self>) -> impl IntoElement {
         let border = cx.theme().border;
         let muted = cx.theme().muted_foreground;
-        let show = w.viewport_size().height >= w.rem_size() * 38.;
+        let show = self
+            .pages
+            .show_overview(w.viewport_size().height / w.rem_size());
         v_flex()
             .flex_1()
             .min_h_0()
@@ -204,7 +217,7 @@ impl Shell {
                         div().flex_1().min_w_0().h_full().child(
                             DataTable::new(&self.table)
                                 .accessibility_label(t::DOWNLOADS)
-                                .small()
+                                .with_size(w.rem_size() * self.pages.row_height())
                                 .stripe(false)
                                 .bordered(false)
                                 .fixed_cols_border(false),

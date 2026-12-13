@@ -2,6 +2,7 @@
 mod copy;
 mod downloads;
 mod draft;
+mod pages;
 
 use copy as t;
 use gpui_kit::{
@@ -19,7 +20,20 @@ use gpui_kit::{
     *,
 };
 
-gpui_kit::actions!(rainfall, [NewDownload, Find, ClearSearch, Details]);
+gpui_kit::actions!(
+    rainfall,
+    [
+        NewDownload,
+        Find,
+        ClearSearch,
+        Details,
+        ShowDownloads,
+        Statistics,
+        Settings,
+        NextPage,
+        PreviousPage
+    ]
+);
 
 pub fn run() {
     gpui_kit::application()
@@ -32,6 +46,12 @@ pub fn run() {
                 KeyBinding::new("ctrl-f", Find, Some("Rainfall")),
                 KeyBinding::new("escape", ClearSearch, Some("Rainfall")),
                 KeyBinding::new("ctrl-i", Details, Some("Rainfall")),
+                KeyBinding::new("ctrl-1", ShowDownloads, Some("Rainfall")),
+                KeyBinding::new("ctrl-2", Statistics, Some("Rainfall")),
+                KeyBinding::new("ctrl-3", Settings, Some("Rainfall")),
+                KeyBinding::new("ctrl-,", Settings, Some("Rainfall")),
+                KeyBinding::new("ctrl-tab", NextPage, Some("Rainfall")),
+                KeyBinding::new("ctrl-shift-tab", PreviousPage, Some("Rainfall")),
             ]);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
@@ -60,6 +80,7 @@ struct Shell {
     table: Entity<TableState<downloads::Downloads>>,
     details: bool,
     draft: draft::Draft,
+    pages: pages::Pages,
 }
 
 impl Shell {
@@ -71,6 +92,8 @@ impl Shell {
         cx.subscribe(&search, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let query = input.read(cx).value();
+                this.pages.current = 0;
+                cx.notify();
                 this.table.update(cx, |table, cx| {
                     table.delegate_mut().query = query;
                     cx.notify();
@@ -80,12 +103,15 @@ impl Shell {
         .detach();
         cx.observe_window_bounds(window, |this, window, cx| this.resize(window, cx))
             .detach();
+        cx.observe_window_appearance(window, |this, w, cx| this.pages.sync_theme(w, cx))
+            .detach();
         Self {
             focus,
             search,
             table,
             details: false,
             draft: draft::Draft::new(window, cx),
+            pages: pages::Pages::default(),
         }
     }
 
@@ -95,6 +121,7 @@ impl Shell {
     }
 
     fn toggle_details(&mut self, _: &Details, window: &mut Window, cx: &mut Context<Self>) {
+        self.pages.current = 0;
         self.details = !self.details;
         self.resize(window, cx);
     }
@@ -113,10 +140,25 @@ impl Render for Shell {
             .text_sm()
             .on_action(cx.listener(Self::clear))
             .on_action(cx.listener(Self::toggle_details))
+            .on_action(cx.listener(|this, _: &ShowDownloads, w, cx| this.navigate(0, w, cx)))
+            .on_action(cx.listener(|this, _: &Statistics, w, cx| this.navigate(1, w, cx)))
+            .on_action(cx.listener(|this, _: &Settings, w, cx| this.navigate(2, w, cx)))
+            .on_action(cx.listener(|this, _: &NextPage, w, cx| {
+                this.navigate((this.pages.current + 1) % t::PAGES.len(), w, cx)
+            }))
+            .on_action(cx.listener(|this, _: &PreviousPage, w, cx| {
+                this.navigate(
+                    (this.pages.current + t::PAGES.len() - 1) % t::PAGES.len(),
+                    w,
+                    cx,
+                )
+            }))
             .on_action(cx.listener(|this, _: &NewDownload, w, cx| this.draft.open(w, cx)))
-            .on_action(
-                cx.listener(|this, _: &Find, w, cx| this.search.focus_handle(cx).focus(w, cx)),
-            )
+            .on_action(cx.listener(|this, _: &Find, w, cx| {
+                this.pages.current = 0;
+                this.search.focus_handle(cx).focus(w, cx);
+                cx.notify();
+            }))
             .child(
                 TitleBar::new().h_12().child(
                     h_flex()
@@ -155,11 +197,18 @@ impl Render for Shell {
                     .child(
                         TabBar::new("navigation")
                             .underline()
-                            .selected_index(0)
-                            .child(t::DOWNLOADS),
+                            .selected_index(self.pages.current)
+                            .children(t::PAGES)
+                            .on_click(cx.listener(|this, index: &usize, w, cx| {
+                                this.navigate(*index, w, cx)
+                            })),
                     ),
             )
-            .child(self.downloads(window, cx))
+            .child(match self.pages.current {
+                1 => self.statistics(cx).into_any_element(),
+                2 => self.settings(cx).into_any_element(),
+                _ => self.downloads(window, cx).into_any_element(),
+            })
             .child(
                 h_flex()
                     .h_8()
