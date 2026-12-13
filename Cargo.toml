@@ -3,13 +3,14 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.5.9"
+version = "0.5.10"
 edition = "2024"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
 [workspace.dependencies]
+rusqlite = { version = "0.44", features = ["bundled"] }
 rainfall_ui = { path = "crates/ui" }
 gpui-kit = "=0.13.0"
 reqwest = { version = "=0.13.5", default-features = false, features = ["native-tls", "system-proxy"] }

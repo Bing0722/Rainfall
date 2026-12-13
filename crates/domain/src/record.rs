@@ -1,0 +1,52 @@
+use crate::{SegmentMap, TaskState};
+
+/// One atomic checkpoint. Only the scheduler changes the state, generation or
+/// sequence. A missing path means no destination has been reserved yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRecord {
+    pub id: i64,
+    pub generation: i64,
+    pub sequence: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub state: TaskState,
+    pub url: String,
+    pub final_url: Option<String>,
+    pub directory: String,
+    pub name: String,
+    pub path: Option<String>,
+    pub identity: Option<String>,
+    pub validator: Option<String>,
+    pub segments: SegmentMap,
+    pub error: Option<String>,
+}
+
+impl TaskRecord {
+    pub fn queued(id: i64, now: i64, url: String, directory: String, name: String) -> Self {
+        Self {
+            id,
+            generation: 0,
+            sequence: 0,
+            created_at: now,
+            updated_at: now,
+            state: TaskState::Queued,
+            url,
+            directory,
+            name,
+            final_url: None,
+            path: None,
+            identity: None,
+            validator: None,
+            segments: SegmentMap::unknown(),
+            error: None,
+        }
+    }
+}
+
+#[test]
+fn queued_has_no_file_or_known_length() {
+    let record = TaskRecord::queued(1, 0, String::new(), String::new(), String::new());
+    assert_eq!(record.path, None);
+    assert_eq!(record.segments.total(), None);
+    assert_eq!(record.segments.downloaded(), 0);
+}

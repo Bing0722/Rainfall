@@ -8,3 +8,6 @@ publish = false
 workspace = true
 
 [dependencies]
+rainfall_domain.workspace = true
+rusqlite.workspace = true
+thiserror.workspace = true

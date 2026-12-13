@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [0.5.10] - 2026-12-13
+
+- feat(storage): 原子保存单流任务检查点
+
+变更文件：新增 3、修改 9、删除 0
+
+- 新增 `crates/domain/src/record.rs`
+- 新增 `crates/storage/src/schema.sql`
+- 新增 `crates/storage/src/tests.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/domain/src/lib.rs`
+- 修改 `crates/domain/src/segments.rs`
+- 修改 `crates/storage/Cargo.toml`
+- 修改 `crates/storage/src/lib.rs`
+- 修改 `"docs/03-\351\242\206\345\237\237\346\250\241\345\236\213.md"`
+
 ## [0.5.9] - 2026-12-13
 
 - feat(ui): 接通三页导航及会话外观设置

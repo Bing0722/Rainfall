@@ -26,6 +26,16 @@ pub struct SegmentMap {
 }
 
 impl SegmentMap {
+    pub fn unknown() -> Self {
+        Self {
+            total: None,
+            rows: vec![Segment {
+                start: 0,
+                end: None,
+                committed_offset: 0,
+            }],
+        }
+    }
     pub fn restore(total: Option<i64>, rows: Vec<Segment>) -> Result<Self, SegmentError> {
         let mut cursor = Some(0);
         for row in &rows {
