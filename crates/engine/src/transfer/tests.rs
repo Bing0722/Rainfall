@@ -250,3 +250,41 @@ fn resume_rejects_full_wrong_range_changed_tag_and_416() {
         }
     }
 }
+
+#[tokio::test]
+async fn retry_after_serializes_the_host_through_body_consumption() {
+    let (url, server) = serve(|listener| {
+        let mut first = accept(&listener);
+        write!(
+            first,
+            "HTTP/1.1 429 Busy\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let mut s = accept(&listener);
+            write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\na"
+            )
+            .unwrap();
+        }
+    });
+    let client = client();
+    assert!(
+        matches!(client.open_full(&url).await,Err(TransferError::Throttled(d)) if d==Duration::from_secs(1))
+    );
+    assert!(matches!(
+        client.open_full(&url).await,
+        Err(TransferError::Throttled(_))
+    ));
+    tokio::time::sleep(Duration::from_millis(1050)).await;
+    let first = client.open_full(&url).await.unwrap();
+    assert!(
+        timeout(Duration::from_millis(100), client.open_full(&url))
+            .await
+            .is_err()
+    );
+    drop(first);
+    client.open_full(&url).await.unwrap();
+    server.join().unwrap();
+}

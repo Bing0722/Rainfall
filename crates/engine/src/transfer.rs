@@ -30,6 +30,10 @@ pub enum TransferError {
     TooManyRedirects,
     #[error("HTTP status {0}")]
     Status(StatusCode),
+    #[error("missing segment suffixes")]
+    Gaps(Vec<usize>),
+    #[error("host rate limited")]
+    Throttled(Duration),
     #[error("invalid full response")]
     InvalidResponse,
     #[error("range body ended prematurely")]
@@ -40,6 +44,44 @@ pub enum TransferError {
     Network(#[source] reqwest::Error),
     #[error(transparent)]
     Write(#[from] WriteError),
+}
+
+impl TransferError {
+    pub(crate) fn transient(&self) -> bool {
+        match self {
+            Self::Incomplete | Self::Timeout | Self::Gaps(_) | Self::Throttled(_) => true,
+            Self::Status(s) => matches!(s.as_u16(), 500 | 502 | 503 | 504),
+            Self::Network(e) => {
+                if e.is_body() || e.is_decode() {
+                    return true;
+                }
+                let mut source = std::error::Error::source(e);
+                while let Some(cause) = source {
+                    if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+                        use std::io::ErrorKind::*;
+                        if matches!(
+                            io.kind(),
+                            ConnectionRefused
+                                | ConnectionAborted
+                                | ConnectionReset
+                                | TimedOut
+                                | UnexpectedEof
+                                | NotConnected
+                                | HostUnreachable
+                                | NetworkUnreachable
+                                | BrokenPipe
+                        ) || matches!(io.raw_os_error(), Some(11001..=11004))
+                        {
+                            return true;
+                        }
+                    }
+                    source = cause.source();
+                }
+                false
+            }
+            _ => false,
+        }
+    }
 }
 
 impl From<reqwest::Error> for TransferError {
@@ -54,7 +96,33 @@ impl From<reqwest::Error> for TransferError {
 
 /// Reuse the pool across runs. Only the scheduler may initiate another attempt.
 #[derive(Clone)]
-pub struct HttpClient(Client);
+pub struct HttpClient(
+    Client,
+    std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, Host>>>,
+);
+
+#[derive(Default, Clone)]
+struct Host {
+    gate: std::sync::Arc<tokio::sync::RwLock<()>>,
+    until: Option<tokio::time::Instant>,
+}
+
+fn retry_after(response: &Response) -> Duration {
+    let value = response
+        .headers()
+        .get(header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok());
+    value
+        .and_then(|s| {
+            s.parse::<u64>().ok().map(Duration::from_secs).or_else(|| {
+                httpdate::parse_http_date(s).ok().map(|d| {
+                    d.duration_since(std::time::SystemTime::now())
+                        .unwrap_or_default()
+                })
+            })
+        })
+        .unwrap_or(Duration::from_secs(1))
+}
 
 impl HttpClient {
     pub fn new() -> Result<Self, TransferError> {
@@ -72,6 +140,7 @@ impl HttpClient {
                 .no_deflate()
                 .no_zstd()
                 .build()?,
+            Default::default(),
         ))
     }
 
@@ -112,9 +181,37 @@ impl HttpClient {
             if let Some(referer) = previous {
                 request = request.header(header::REFERER, referer);
             }
-            let response = timeout(HEADERS, request.send())
+            let host = url.host_str().ok_or(TransferError::InvalidUrl)?.to_owned();
+            let policy = self.1.lock().await.entry(host.clone()).or_default().clone();
+            let permit: std::sync::Arc<dyn Send + Sync> = if policy.until.is_some() {
+                std::sync::Arc::new(policy.gate.write_owned().await)
+            } else {
+                std::sync::Arc::new(policy.gate.read_owned().await)
+            };
+            if let Some(remaining) = self
+                .1
+                .lock()
+                .await
+                .get(&host)
+                .and_then(|p| p.until)
+                .and_then(|t| t.checked_duration_since(tokio::time::Instant::now()))
+            {
+                return Err(TransferError::Throttled(remaining));
+            }
+            let mut response = timeout(HEADERS, request.send())
                 .await
                 .map_err(|_| TransferError::Timeout)??;
+            response.extensions_mut().insert(permit);
+            if response.status() == StatusCode::TOO_MANY_REQUESTS {
+                let delay = retry_after(&response);
+                let until = tokio::time::Instant::now()
+                    .checked_add(delay)
+                    .ok_or(TransferError::InvalidResponse)?;
+                let mut hosts = self.1.lock().await;
+                let policy = hosts.entry(host).or_default();
+                policy.until = Some(policy.until.map_or(until, |old| old.max(until)));
+                return Err(TransferError::Throttled(delay));
+            }
             match response.status() {
                 StatusCode::MOVED_PERMANENTLY
                 | StatusCode::FOUND

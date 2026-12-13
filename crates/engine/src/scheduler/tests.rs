@@ -129,3 +129,76 @@ async fn capped_queue_never_preempts_and_orders_by_priority_then_fifo() {
     handle.shutdown();
     job.await.unwrap();
 }
+
+#[tokio::test]
+async fn backoff_releases_slot_and_stops_at_budget() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for path in ["first", "second", "first"] {
+            for method in ["HEAD", "GET"] {
+                let (mut s, _) = listener.accept().unwrap();
+                let lines = BufReader::new(&s)
+                    .lines()
+                    .map(Result::unwrap)
+                    .take_while(|s| !s.is_empty())
+                    .collect::<Vec<_>>();
+                assert!(lines[0].starts_with(&format!("{method} /{path} ")));
+                let status = if path == "first" { 503 } else { 407 };
+                write!(
+                    s,
+                    "HTTP/1.1 {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+            }
+        }
+    });
+    let (handle, inbox, mut events) = channels();
+    let job = tokio::spawn(inbox.run(Ok(Store::default())));
+    handle.set_parallel(1).unwrap();
+    handle.set_retries(1).unwrap();
+    for path in ["first", "second"] {
+        handle
+            .create(Spec {
+                url: format!("{url}/{path}"),
+                immediate: true,
+                ..spec()
+            })
+            .unwrap();
+    }
+    let mut states = Vec::new();
+    loop {
+        if let Event::Changed(t) = time::timeout(Duration::from_secs(4), events.recv())
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            states.push((t.id, t.state));
+            if t.state == Failed {
+                if t.id == 2 {
+                    assert_eq!(t.error.as_deref(), Some("proxy"))
+                } else {
+                    assert_eq!(t.error.as_deref(), Some("exhausted"));
+                    assert_eq!(t.retries, 1);
+                    break;
+                }
+            }
+        }
+    }
+    assert_eq!(
+        states,
+        [
+            (1, Probing),
+            (1, WaitingRetry),
+            (2, Probing),
+            (2, Failed),
+            (1, Queued),
+            (1, Probing),
+            (1, Failed)
+        ]
+    );
+    handle.shutdown();
+    job.await.unwrap();
+    server.join().unwrap();
+}

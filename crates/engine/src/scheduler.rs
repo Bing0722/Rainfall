@@ -1,5 +1,6 @@
 //! One scheduler owns all transitions and the store. Workers may only return
 //! observations for the run they were given. A stop never aborts an active write.
+mod retry;
 use crate::{
     target::{self, TargetError},
     transfer::{HttpClient, Prepared, TransferError, TransferReport},
@@ -69,6 +70,7 @@ impl Spec {
 enum Command {
     Create(Spec, Priority),
     Parallel(u8),
+    Retries(u8),
     Resume(i64, bool),
 }
 
@@ -103,6 +105,9 @@ impl Handle {
             return Err(Fault::Invalid);
         }
         send(&self.commands, Command::Create(spec, priority))
+    }
+    pub fn set_retries(&self, count: u8) -> Result<(), Fault> {
+        send(&self.commands, Command::Retries(count))
     }
     pub fn set_parallel(&self, count: u8) -> Result<(), Fault> {
         if !(1..=10).contains(&count) {
@@ -190,6 +195,7 @@ struct Active {
 enum Fact {
     Ready(Box<(TaskRecord, File, Prepared)>),
     Drained(TransferReport),
+    Transfer(TransferError),
     Failed(&'static str),
     Interrupted,
 }
@@ -201,6 +207,8 @@ struct Scheduler<S> {
     active: HashMap<i64, Active>,
     workers: JoinSet<(Run, Fact)>,
     parallel: usize,
+    retry_limit: u8,
+    budgets: HashMap<i64, retry::Budget>,
     limit: u8,
     client: Arc<HttpClient>,
 }
@@ -222,6 +230,8 @@ impl Inbox {
                 active: HashMap::new(),
                 workers: JoinSet::new(),
                 parallel: 3,
+                retry_limit: 5,
+                budgets: HashMap::new(),
                 limit,
                 client: Arc::new(HttpClient::new().map_err(|_| Fault::Worker)?),
             };
@@ -242,7 +252,7 @@ impl<S: TaskStore> Scheduler<S> {
             if matches!(t.state, Probing | Downloading) {
                 transition(&mut t, Pausing)
             }
-            if t.state == Pausing {
+            if matches!(t.state, Pausing | WaitingRetry) {
                 transition(&mut t, Paused);
                 stamp(&mut t);
                 changed.push(t.clone());
@@ -276,6 +286,10 @@ impl<S: TaskStore> Scheduler<S> {
 
     fn command(&mut self, cmd: Command) -> Result<(), Fault> {
         match cmd {
+            Command::Retries(count) => {
+                self.retry_limit = count;
+                Ok(())
+            }
             Command::Parallel(count) => {
                 self.parallel = usize::from(count);
                 Ok(())
@@ -309,6 +323,8 @@ impl<S: TaskStore> Scheduler<S> {
                     t.segments = SegmentMap::unknown();
                 }
                 t.error = None;
+                t.retries = 0;
+                self.budgets.remove(&id);
                 transition(&mut t, Queued);
                 self.commit(t, false)
             }
@@ -320,7 +336,10 @@ impl<S: TaskStore> Scheduler<S> {
             return Ok(());
         };
         match t.state {
-            Queued | WaitingRetry => transition(&mut t, Paused),
+            Queued | WaitingRetry => {
+                self.budgets.remove(&id);
+                transition(&mut t, Paused)
+            }
             Downloading | Probing => {
                 transition(&mut t, Pausing);
                 if let Some(stop) = self.active.get_mut(&id).and_then(|a| a.stop.take()) {
@@ -333,6 +352,24 @@ impl<S: TaskStore> Scheduler<S> {
     }
 
     fn schedule(&mut self) -> Result<(), Fault> {
+        let now = time::Instant::now();
+        let ready: Vec<_> = self
+            .budgets
+            .iter_mut()
+            .filter_map(|(&id, b)| b.due.take_if(|d| *d <= now).map(|_| id))
+            .collect();
+        for id in ready {
+            if let Some(mut t) = self
+                .tasks
+                .get(&id)
+                .filter(|t| t.state == WaitingRetry)
+                .cloned()
+            {
+                transition(&mut t, Queued);
+                t.error = None;
+                self.commit(t, false)?;
+            }
+        }
         while self.active.len() < self.parallel {
             let Some(mut t) = self
                 .tasks
@@ -360,6 +397,7 @@ impl<S: TaskStore> Scheduler<S> {
                     dirty: false,
                 },
             );
+            eprintln!("app.engine.sched id={} active={}", t.id, self.active.len());
             let client = self.client.clone();
             let limit = self.limit;
             self.workers
@@ -415,6 +453,7 @@ impl<S: TaskStore> Scheduler<S> {
         self.active.remove(&id);
         let stopping = t.state == Pausing;
         let mut error = None;
+        let mut transfer = None;
         match fact {
             Fact::Ready(prepared) => {
                 let (info, file, response) = *prepared;
@@ -450,7 +489,7 @@ impl<S: TaskStore> Scheduler<S> {
                             run,
                             match result {
                                 Ok(report) => Fact::Drained(report),
-                                Err(e) => Fact::Failed(reason(&e)),
+                                Err(e) => Fact::Transfer(e),
                             },
                         )
                     });
@@ -461,7 +500,7 @@ impl<S: TaskStore> Scheduler<S> {
                 t.segments = report.segments;
                 match report.outcome {
                     Err(TransferError::Interrupted) if stopping => {}
-                    Err(e) => error = Some(reason(&e)),
+                    Err(e) => transfer = Some(e),
                     Ok(()) => {
                         let copy = t.clone();
                         if task::spawn_blocking(move || target::verify(&copy))
@@ -474,9 +513,43 @@ impl<S: TaskStore> Scheduler<S> {
                     }
                 }
             }
+            Fact::Transfer(e) => transfer = Some(e),
             Fact::Failed(code) => error = Some(code),
             Fact::Interrupted => {}
         }
+        if let Some(e) = transfer {
+            error = Some(reason(&e));
+            if !stopping && e.transient() && !requires_restart(&t) {
+                match self.budgets.entry(id).or_default().delay(
+                    &e,
+                    t.retries,
+                    self.retry_limit,
+                    time::Instant::now(),
+                    t.state == Downloading,
+                ) {
+                    Ok(delay) => {
+                        t.retries += 1;
+                        t.error = error.map(str::to_owned);
+                        transition(&mut t, WaitingRetry);
+                        eprintln!(
+                            "app.engine.sched id={id} active={} retry={} delay_ms={}",
+                            self.active.len(),
+                            t.retries,
+                            delay.as_millis()
+                        );
+                        return self.commit(t, false);
+                    }
+                    Err(cause) => {
+                        eprintln!(
+                            "app.engine.sched id={id} active={} stop={cause}",
+                            self.active.len()
+                        );
+                        error = Some(cause)
+                    }
+                }
+            }
+        }
+        self.budgets.remove(&id);
         t.error = error.map(str::to_owned);
         transition(
             &mut t,
@@ -549,7 +622,7 @@ async fn prepare(
     let (response, disposition, tail) = tokio::select! {
         biased;
         _=stop=>return Fact::Interrupted,
-        result=client.prepare(&mut t,limit)=>match result{Ok(response)=>response,Err(e)=>return Fact::Failed(reason(&e))},
+        result=client.prepare(&mut t,limit)=>match result{Ok(response)=>response,Err(e)=>return Fact::Transfer(e)},
     };
     match task::spawn_blocking(move || {
         let file = if t.path.is_some() {

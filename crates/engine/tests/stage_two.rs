@@ -197,7 +197,10 @@ async fn retry_only_missing_suffix() {
         let bytes = source();
         probe(&listener);
         let mut requests = Vec::new();
-        for _ in 0..5 {
+        for i in 0..5 {
+            if i == 4 {
+                probe(&listener)
+            }
             let (mut s, start, end) = range(&listener);
             requests.push((start, end));
             partial(&mut s, start, end);

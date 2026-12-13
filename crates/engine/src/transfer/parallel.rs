@@ -1,9 +1,6 @@
 use super::*;
 use rainfall_domain::TaskRecord;
-use std::sync::{
-    Arc,
-    atomic::{AtomicU8, Ordering},
-};
+use std::sync::Arc;
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinSet,
@@ -91,7 +88,7 @@ impl Prepared {
             Self::Ranges { client, limit } => (client, limit),
         };
         let task = Arc::new(task);
-        let retries = Arc::new(AtomicU8::new(0));
+        let mut gaps = Vec::new();
         let mut writer = Writer::start(run, file, task.segments.clone());
         let mut readers = JoinSet::new();
         let (tx, mut rx) = mpsc::channel::<Pending>(limit);
@@ -112,18 +109,24 @@ impl Prepared {
                     let task = task.clone();
                     let tx = tx.clone();
                     let row = *row;
-                    let retries = retries.clone();
+
                     readers.spawn(async move {
-                        client.read_segment(&task, index, row, tx, &retries).await
+                        (index,client.read_segment(&task,index,row,tx).await)
                     });
                 }
                 if readers.is_empty() {
-                    return Ok(());
+                    return if gaps.is_empty(){Ok(())}else{Err(TransferError::Gaps(gaps))};
                 }
                 tokio::select! {
                     biased;
                     _=&mut stop=>return Err(TransferError::Interrupted),
-                    Some(done)=readers.join_next()=>done.map_err(|_|WriteError::Stopped)??,
+                    Some(done)=readers.join_next()=>{
+                        let (index,result)=done.map_err(|_|WriteError::Stopped)?;
+                        if let Err(e)=result{
+                            if !e.transient() || matches!(e,TransferError::Throttled(_)){return Err(e)}
+                            gaps.push(index);
+                        }
+                    },
                     Some(block)=rx.recv()=>{
                         sequence+=1;
                         let pos=Position{run,sequence,segment:block.segment,offset:block.offset};
@@ -162,7 +165,6 @@ impl HttpClient {
         index: usize,
         row: rainfall_domain::Segment,
         tx: mpsc::Sender<Pending>,
-        retries: &AtomicU8,
     ) -> Result<(), TransferError> {
         let url = Url::parse(task.final_url.as_deref().ok_or(TransferError::Restart)?)
             .map_err(|_| TransferError::InvalidUrl)?;
@@ -170,7 +172,7 @@ impl HttpClient {
         let total = task.segments.total().ok_or(TransferError::Restart)?;
         let end = row.end.ok_or(TransferError::Restart)?;
         let mut offset = row.committed_offset;
-        let mut failures = 0;
+
         let mut reprobed = false;
         loop {
             let result = async {
@@ -229,25 +231,7 @@ impl HttpClient {
                 }
                 continue;
             }
-            let transient = match &error {
-                TransferError::Incomplete | TransferError::Timeout => true,
-                TransferError::Network(e) => e.is_body() || e.is_decode(),
-                TransferError::Status(s) => matches!(s.as_u16(), 500 | 502 | 503 | 504),
-                _ => false,
-            };
-            failures += 1;
-            if !transient || failures >= 3 || retries.fetch_add(1, Ordering::Relaxed) >= 5 {
-                return Err(error);
-            }
-            let jitter = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .subsec_nanos()
-                % 401;
-            tokio::time::sleep(Duration::from_millis(
-                u64::from(800 + jitter) << (failures - 1),
-            ))
-            .await;
+            return Err(error);
         }
     }
 }

@@ -68,11 +68,14 @@ fn range_total(response: &Response, start: i64, end: i64) -> Option<i64> {
 
 impl HttpClient {
     pub(super) async fn probe(&self, address: &str) -> Result<Option<Proof>, TransferError> {
-        let _ = timeout(
+        if let Ok(Err(e @ TransferError::Throttled(_))) = timeout(
             Duration::from_secs(3),
             self.request(address, Method::HEAD, None),
         )
-        .await;
+        .await
+        {
+            return Err(e);
+        }
         let response = self
             .request(address, Method::GET, Some(("bytes=0-0", None)))
             .await?;
