@@ -1,3 +1,5 @@
+pub const RESTORE: &str = "显示 Rainfall";
+pub const EXIT: &str = "退出 Rainfall";
 pub const APP: &str = "Rainfall";
 pub const SEARCH: &str = "搜索下载任务";
 pub const DOWNLOADS: &str = "下载";
@@ -15,13 +17,14 @@ pub fn no_samples(range: usize) -> String {
     format!("最近 {} 没有下载数据", RANGES[range])
 }
 pub const SHORTCUTS: &str = "快捷键";
-pub const KEYS: [(&str, &str); 6] = [
+pub const KEYS: [(&str, &str); 7] = [
     ("切换页面", "Ctrl+1 / 2 / 3"),
     ("上一页 / 下一页", "Ctrl+Shift+Tab / Ctrl+Tab"),
     (NEW, "Ctrl+N"),
     (SEARCH, "Ctrl+F"),
     ("切换详情窗格", "Ctrl+I"),
     ("设置", "Ctrl+,"),
+    (EXIT, "Ctrl+Q"),
 ];
 
 pub const COLUMNS: [(&str, &str); 6] = [

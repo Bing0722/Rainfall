@@ -3,13 +3,14 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.6.7"
+version = "0.6.8"
 edition = "2024"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
 [workspace.dependencies]
+tray-icon = { version = "0.28", default-features = false }
 rainfall_engine = { path = "crates/engine" }
 rainfall_app = { path = "crates/app" }
 rainfall_storage = { path = "crates/storage" }

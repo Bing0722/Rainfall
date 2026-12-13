@@ -52,6 +52,7 @@ Rainfall 是一个 Windows 桌面下载器：把一个 URL 变成稳定、可断
 | 网络 | Tokio 多线程运行时 + `reqwest` 异步客户端，Windows 优先 native-tls | 关闭自动解压、隐式重试与自动跳转；TLS 与代理以锁定版本复核 |
 | 磁盘 | 标准库文件 + 有界阻塞工作队列，fs2 / winapi-util | 每任务一个逻辑写入者，串行定位与写入；预检空间与文件身份 |
 | 任务库 | `rusqlite` + bundled SQLite，单线程持有连接 | 段与任务状态必须同一事务；不引入 ORM 或第二套连接池 |
+| Windows 托盘 | `tray-icon` 0.28 | 仅限 app 的通知区域桥接，窗口仍由 gpui-kit 管理 |
 | 配置 / 诊断 | `serde` / `serde_json`、`thiserror`、`tracing` | 低频设置与高频检查点分离；库保留类型化错误 |
 | 完整性 | `sha2` | 仅在有可信整文件摘要时流式核验 |
 
@@ -84,7 +85,7 @@ Rainfall/
 │  ├─ domain/              rainfall_domain    任务、分段、状态机、快照
 │  ├─ engine/              rainfall_engine    调度、探测、传输、写入顺序、限速、重试、TaskStore
 │  ├─ storage/             rainfall_storage   SQLite 连接、迁移、批量事务
-│  ├─ app/                 rainfall_app       控制器、运行时生命周期、设置、托盘、通知、单实例
+│  ├─ app/                 rainfall_app       控制器、运行时生命周期、设置、Windows 托盘、通知、单实例
 │  └─ ui/                  rainfall_ui        GPUI 视图、表格委托、对话框、主题
 ├─ src/main.rs             装配：定义仓储适配、注入依赖、启动窗口
 ├─ tests/                  集成测试与脚本化 HTTP 服务、故障注入

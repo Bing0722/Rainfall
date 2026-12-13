@@ -1,0 +1,251 @@
+//! A single consumer survives the last window. Native handlers only enqueue intent.
+use super::*;
+use tokio::sync::mpsc as queue;
+
+pub enum Action {
+    Refresh,
+    Show,
+    Exit,
+    Update(Update),
+}
+
+#[derive(Default)]
+struct Snapshot {
+    rows: HashMap<i64, Row>,
+    loaded: bool,
+    fault: Option<Fault>,
+}
+impl Snapshot {
+    fn apply(&mut self, event: &Update) -> bool {
+        match event {
+            Update::Loaded(rows) => {
+                self.rows = rows.iter().map(|r| (r.id(), r.clone())).collect();
+                self.loaded = true;
+                self.fault = None;
+            }
+            Update::Changed { row, .. } => {
+                if self
+                    .rows
+                    .get(&row.id())
+                    .is_some_and(|r| r.revision() >= row.revision())
+                {
+                    return false;
+                }
+                self.rows.insert(row.id(), row.clone());
+            }
+            Update::Error(f) => self.fault = Some(*f),
+        }
+        true
+    }
+    fn snapshot(&self) -> Vec<Update> {
+        let mut result = Vec::new();
+        if self.loaded {
+            result.push(Update::Loaded(self.rows.values().cloned().collect()))
+        }
+        if let Some(e) = self.fault {
+            result.push(Update::Error(e))
+        }
+        result
+    }
+}
+
+pub struct Desktop {
+    feed: Feed,
+    closed: bool,
+    snapshot: Snapshot,
+    commands: queue::UnboundedReceiver<Action>,
+    #[cfg(windows)]
+    tray: Option<native::Tray>,
+}
+
+impl Desktop {
+    pub fn new(feed: Feed, labels: [&str; 3], color: [u8; 3]) -> Self {
+        let (tx, commands) = queue::unbounded_channel();
+        #[cfg(windows)]
+        let tray = native::Tray::new(tx, labels, color);
+        #[cfg(not(windows))]
+        let _ = (tx, labels, color);
+        Self {
+            feed,
+            closed: false,
+            snapshot: Snapshot::default(),
+            commands,
+            #[cfg(windows)]
+            tray,
+        }
+    }
+    pub fn has_tray(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.tray.is_some()
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+    pub fn snapshot(&self) -> Vec<Update> {
+        self.snapshot.snapshot()
+    }
+    pub async fn next_action(&mut self, timer: impl std::future::Future<Output = ()>) -> Action {
+        tokio::pin!(timer);
+        loop {
+            tokio::select! {
+                Some(cmd)=self.commands.recv(),if self.has_tray()=>return cmd,
+                event=self.feed.receive(),if !self.closed=>{
+                    let update=event.unwrap_or_else(||{
+                        self.closed=true;
+                        Update::Error(Fault::Worker)
+                    });
+                    if self.snapshot.apply(&update){
+                        #[cfg(windows)]
+                        if let Some(tray)=&mut self.tray{tray.refresh(&self.snapshot)}
+                        return Action::Update(update)
+                    }
+                },
+                _=&mut timer=>{
+                    #[cfg(windows)]
+                    if let Some(tray)=&mut self.tray{tray.refresh(&self.snapshot)}
+                    return Action::Refresh
+                },
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+mod native {
+    use super::*;
+    use tray_icon::{
+        Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+        menu::{Menu, MenuEvent, MenuItem},
+    };
+
+    fn icon(color: [u8; 3], progress: f64) -> Option<Icon> {
+        let mut pixels = Vec::with_capacity(32 * 32 * 4);
+        for y in 0..32 {
+            for x in 0..32 {
+                let (x, y) = (x as f64 - 15.5, y as f64 - 15.5);
+                let radius = x.hypot(y);
+                let angle = x.atan2(-y).rem_euclid(std::f64::consts::TAU);
+                let arrow = (x.abs() < 2. && (-8.0..4.0).contains(&y))
+                    || ((y - 7. + x.abs()).abs() < 2.5 && x.abs() < 7.);
+                let ring = (12.0..16.0).contains(&radius);
+                let alpha = if arrow || (ring && angle <= progress * std::f64::consts::TAU) {
+                    255
+                } else if ring {
+                    100
+                } else {
+                    0
+                };
+                pixels.extend([color[0], color[1], color[2], alpha]);
+            }
+        }
+        Icon::from_rgba(pixels, 32, 32).ok()
+    }
+    pub(super) struct Tray {
+        icon: TrayIcon,
+        color: [u8; 3],
+        last: Instant,
+        progress: Option<u8>,
+    }
+    impl Tray {
+        pub fn new(
+            tx: queue::UnboundedSender<Action>,
+            [title, show, exit]: [&str; 3],
+            color: [u8; 3],
+        ) -> Option<Self> {
+            let menu = Menu::new();
+            let show = MenuItem::new(show, true, None);
+            let exit = MenuItem::new(exit, true, None);
+            menu.append_items(&[&show, &exit]).ok()?;
+            let icon = TrayIconBuilder::new()
+                .with_menu(Box::new(menu))
+                .with_menu_on_left_click(false)
+                .with_icon(icon(color, 1.)?)
+                .with_tooltip(title)
+                .build()
+                .ok()?;
+            let (show, exit) = (show.id().clone(), exit.id().clone());
+            let click = tx.clone();
+            MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
+                if event.id == show {
+                    let _ = tx.send(Action::Show);
+                }
+                if event.id == exit {
+                    let _ = tx.send(Action::Exit);
+                }
+            })));
+            TrayIconEvent::set_event_handler(Some(move |event| {
+                if matches!(
+                    event,
+                    TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    }
+                ) {
+                    let _ = click.send(Action::Show);
+                }
+            }));
+            Some(Self {
+                icon,
+                color,
+                last: Instant::now(),
+                progress: None,
+            })
+        }
+        pub fn refresh(&mut self, snapshot: &Snapshot) {
+            if self.last.elapsed() < Duration::from_secs(1) {
+                return;
+            }
+            self.last = Instant::now();
+            let (mut done, mut size) = (0_i128, 0_i128);
+            for row in snapshot.rows.values().filter(|r| r.state() == Downloading) {
+                if let Some(total) = row.total() {
+                    done += i128::from(row.downloaded());
+                    size += i128::from(total);
+                }
+            }
+            let progress = if size == 0 {
+                1.
+            } else {
+                done as f64 / size as f64
+            };
+            let percent = (progress * 100.) as u8;
+            if self.progress == Some(percent) {
+                return;
+            }
+            self.progress = Some(percent);
+            if let Some(image) = icon(self.color, progress) {
+                let _ = self.icon.set_icon(Some(image));
+            }
+        }
+    }
+}
+
+#[test]
+fn restored_window_gets_latest_generation_before_deltas() {
+    let mut snapshot = Snapshot::default();
+    let change = |generation, sequence, bytes| {
+        let mut t = TaskRecord::queued(1, 0, String::new(), String::new(), String::new());
+        t.generation = generation;
+        t.sequence = sequence;
+        t.segments.acknowledge(0, bytes).unwrap();
+        Update::Changed {
+            row: Row {
+                record: t.into(),
+                speed: 0,
+            },
+            created: false,
+        }
+    };
+    snapshot.apply(&Update::Loaded(vec![]));
+    assert!(snapshot.apply(&change(2, 2, 45)));
+    assert!(!snapshot.apply(&change(1, 9, 77)));
+    assert!(!snapshot.apply(&change(2, 1, 23)));
+    let initial = snapshot.snapshot();
+    assert!(snapshot.apply(&change(2, 3, 85)));
+    assert!(matches!(&initial[..],[Update::Loaded(rows)] if rows[0].downloaded()==45));
+    assert!(matches!(&snapshot.snapshot()[..],[Update::Loaded(rows)] if rows[0].downloaded()==85));
+}

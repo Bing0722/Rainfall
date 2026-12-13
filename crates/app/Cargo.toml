@@ -11,3 +11,6 @@ workspace = true
 rainfall_engine.workspace = true
 directories.workspace = true
 tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+tray-icon.workspace = true

@@ -26,6 +26,7 @@ use gpui_kit::{
 gpui_kit::actions!(
     rainfall,
     [
+        QuitApplication,
         NewDownload,
         Find,
         ClearSearch,
@@ -45,7 +46,9 @@ pub fn run(controller: Controller, feed: Feed) {
         .run(move |cx| {
             gpui_kit::init(cx);
             component::set_locale("zh-CN");
+            cx.on_action(|_: &QuitApplication, cx| cx.quit());
             cx.bind_keys([
+                KeyBinding::new("ctrl-q", QuitApplication, None),
                 KeyBinding::new("ctrl-n", NewDownload, Some("Rainfall")),
                 KeyBinding::new("ctrl-f", Find, Some("Rainfall")),
                 KeyBinding::new("escape", ClearSearch, Some("Rainfall")),
@@ -58,24 +61,84 @@ pub fn run(controller: Controller, feed: Feed) {
                 KeyBinding::new("ctrl-tab", NextPage, Some("Rainfall")),
                 KeyBinding::new("ctrl-shift-tab", PreviousPage, Some("Rainfall")),
             ]);
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
-                    cx.quit()
+            use rainfall_app::desktop::{Action, Desktop};
+            let rgb = cx.theme().link.to_rgb();
+            let mut desktop = Desktop::new(
+                feed,
+                [t::APP, t::RESTORE, t::EXIT],
+                [rgb.r, rgb.g, rgb.b].map(|c| (c * 255.).round() as u8),
+            );
+            if desktop.has_tray() {
+                cx.set_quit_mode(QuitMode::Explicit)
+            }
+            cx.spawn(async move |cx| {
+                let mut current: Option<(AnyWindowHandle, Entity<Shell>)> = None;
+                let mut action = Action::Show;
+                loop {
+                    match action {
+                        Action::Refresh => {}
+                        Action::Exit => {
+                            cx.update(|cx| cx.quit());
+                            break;
+                        }
+                        Action::Show => {
+                            let active = current.as_ref().is_some_and(|(handle, _)| {
+                                handle.update(cx, |_, w, _| w.activate_window()).is_ok()
+                            });
+                            if !active {
+                                let initial = desktop.snapshot();
+                                let controller = controller.clone();
+                                let task = cx.update(|cx| {
+                                    // Windows requests initial bounds and the minimum client area in logical pixels.
+                                    let bounds =
+                                        Bounds::centered(None, size(px(1120.), px(740.)), cx);
+                                    let options = WindowOptions {
+                                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                                        window_min_size: Some(size(px(900.), px(560.))),
+                                        ..TitleBar::window_options()
+                                    };
+                                    gpui_kit::open_window(options, cx, move |window, cx| {
+                                        window.set_window_title(t::APP);
+                                        let shell = cx.new(|cx| Shell::new(window, cx, controller));
+                                        shell.update(cx, |shell, cx| {
+                                            for event in initial {
+                                                shell.apply(event, window, cx)
+                                            }
+                                        });
+                                        shell
+                                    })
+                                });
+                                match task.await {
+                                    Ok(window) => current = Some(window),
+                                    Err(e) => {
+                                        eprintln!("app.ui window: {e}");
+                                        cx.update(|cx| cx.quit());
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        Action::Update(update) => {
+                            if let Some((handle, shell)) = &current
+                                && handle
+                                    .update(cx, |_, w, cx| {
+                                        shell.update(cx, |shell, cx| shell.apply(update, w, cx))
+                                    })
+                                    .is_err()
+                            {
+                                current = None
+                            }
+                        }
+                    }
+                    action = desktop
+                        .next_action(
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_secs(1)),
+                        )
+                        .await;
                 }
             })
             .detach();
-            // Windows requests initial bounds and the minimum client area in logical pixels.
-            let bounds = Bounds::centered(None, size(px(1120.), px(740.)), cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(900.), px(560.))),
-                ..TitleBar::window_options()
-            };
-            gpui_kit::open_window(options, cx, move |window, cx| {
-                window.set_window_title(t::APP);
-                cx.new(|cx| Shell::new(window, cx, controller, feed))
-            })
-            .detach_and_log_err(cx);
         });
 }
 
@@ -89,16 +152,10 @@ struct Shell {
     controller: Controller,
     fault: Option<Fault>,
     ready: bool,
-    _updates: Task<()>,
 }
 
 impl Shell {
-    fn new(
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        controller: Controller,
-        mut feed: Feed,
-    ) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>, controller: Controller) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t::SEARCH));
@@ -107,21 +164,6 @@ impl Shell {
         });
         cx.subscribe(&table, |_, _, _: &TableEvent, cx| cx.notify())
             .detach();
-        let updates = cx.spawn_in(window, async move |this, cx| {
-            while let Some(event) = feed.receive().await {
-                if this
-                    .update_in(cx, |this, w, cx| this.apply(event, w, cx))
-                    .is_err()
-                {
-                    return;
-                }
-            }
-            let _ = this.update(cx, |this, cx| {
-                this.ready = false;
-                this.fault.get_or_insert(Fault::Worker);
-                cx.notify()
-            });
-        });
         cx.subscribe(&search, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let query = input.read(cx).value();
@@ -152,7 +194,7 @@ impl Shell {
             controller,
             fault: None,
             ready: false,
-            _updates: updates,
+
             pages: pages::Pages::default(),
         }
     }

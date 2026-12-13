@@ -1,4 +1,5 @@
 //! The runtime and SQLite owner live off the window thread.
+pub mod desktop;
 use TaskState::*;
 use directories::{BaseDirs, UserDirs};
 use rainfall_engine::scheduler::{self, Event, Handle, Spec, TaskRecord, TaskStore};
