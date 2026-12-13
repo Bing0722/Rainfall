@@ -6,6 +6,22 @@
 
 ## [Unreleased]
 
+## [0.5.11] - 2026-12-13
+
+- feat(engine): 校验单流续传响应后按绝对偏移写入
+
+变更文件：新增 1、修改 8、删除 0
+
+- 新增 `crates/engine/src/transfer/range.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/engine/Cargo.toml`
+- 修改 `crates/engine/src/transfer.rs`
+- 修改 `crates/engine/src/transfer/tests.rs`
+- 修改 `"docs/04-\344\270\213\350\275\275\345\274\225\346\223\216.md"`
+
 ## [0.5.10] - 2026-12-13
 
 - feat(storage): 原子保存单流任务检查点

@@ -192,3 +192,61 @@ fn follows_at_most_three_redirects() {
         }
     });
 }
+
+#[test]
+fn resume_rejects_full_wrong_range_changed_tag_and_416() {
+    for (status, span, tag) in [
+        (200, "1-2/3", "a"),
+        (206, "0-1/3", "a"),
+        (206, "1-2/4", "a"),
+        (206, "1-2/3", "b"),
+        (416, "*/3", "a"),
+        (206, "1-2/3", "a"),
+    ] {
+        let (url, server) = serve(move |listener| {
+            for step in 0..if status == 416 { 5 } else { 3 } {
+                let (mut stream, _) = listener.accept().unwrap();
+                let lines = BufReader::new(&stream)
+                    .lines()
+                    .map(Result::unwrap)
+                    .take_while(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .to_lowercase();
+                let head = match step {
+                    0 | 3 => {
+                        assert!(lines.starts_with("head "));
+                        "200 OK\r\nContent-Length: 3".to_string()
+                    }
+                    1 | 4 => {
+                        assert!(lines.contains("range: bytes=0-0"));
+                        "206 Partial\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/3\r\nETag: \"a\"".to_string()
+                    }
+                    _ => {
+                        assert!(lines.contains("range: bytes=1-2"));
+                        assert!(lines.contains("if-range: \"a\""));
+                        format!(
+                            "{status} Test\r\nContent-Length: 2\r\nContent-Range: bytes {span}\r\nETag: \"{tag}\""
+                        )
+                    }
+                };
+                write!(stream, "HTTP/1.1 {head}\r\nConnection: close\r\n\r\n").unwrap();
+            }
+        });
+        let result = Runtime::new().unwrap().block_on(client().open_single(
+            &url,
+            Some(Resume {
+                final_url: &url,
+                offset: 1,
+                total: 3,
+                validator: "\"a\"",
+            }),
+        ));
+        server.join().unwrap();
+        if (status, span, tag) == (206, "1-2/3", "a") {
+            assert_eq!(result.unwrap().offset, 1)
+        } else {
+            assert!(matches!(result, Err(TransferError::Restart)))
+        }
+    }
+}

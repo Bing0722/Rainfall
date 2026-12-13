@@ -1,9 +1,11 @@
-//! Fresh full-body transfers only. A checkpoint here never authorizes a resume.
+//! Single-stream responses are validated before the caller opens a writer.
+mod range;
 use crate::{
     SegmentPlanner,
     writer::{MAX_BLOCK, Position, Run, WriteError, Writer},
 };
 use rainfall_domain::SegmentMap;
+pub use range::Resume;
 use reqwest::{Client, Response, StatusCode, Url, header, redirect, retry};
 use std::{fs::File, time::Duration};
 use thiserror::Error;
@@ -16,6 +18,10 @@ const MAX_REDIRECTS: usize = 3;
 
 #[derive(Debug, Error)]
 pub enum TransferError {
+    #[error("interrupted by control request")]
+    Interrupted,
+    #[error("resource must be downloaded again")]
+    Restart,
     #[error("invalid HTTP URL or redirect")]
     InvalidUrl,
     #[error("too many redirects")]
@@ -65,6 +71,19 @@ impl HttpClient {
     }
 
     pub async fn open_full(&self, address: &str) -> Result<FullResponse, TransferError> {
+        let response = self.request(address, reqwest::Method::GET, None).await?;
+        if response.status() != StatusCode::OK {
+            return Err(TransferError::Status(response.status()));
+        }
+        FullResponse::validate(response)
+    }
+
+    async fn request(
+        &self,
+        address: &str,
+        method: reqwest::Method,
+        range: Option<(&str, Option<&str>)>,
+    ) -> Result<Response, TransferError> {
         let mut url = Url::parse(address).map_err(|_| TransferError::InvalidUrl)?;
         let mut previous = None;
         for _ in 0..=MAX_REDIRECTS {
@@ -77,8 +96,14 @@ impl HttpClient {
             url.set_fragment(None);
             let mut request = self
                 .0
-                .get(url.clone())
+                .request(method.clone(), url.clone())
                 .header(header::ACCEPT_ENCODING, "identity");
+            if let Some((bytes, validator)) = range {
+                request = request.header(header::RANGE, bytes);
+                if let Some(token) = validator {
+                    request = request.header(header::IF_RANGE, token);
+                }
+            }
             if let Some(referer) = previous {
                 request = request.header(header::REFERER, referer);
             }
@@ -86,7 +111,6 @@ impl HttpClient {
                 .await
                 .map_err(|_| TransferError::Timeout)??;
             match response.status() {
-                StatusCode::OK => return FullResponse::validate(response),
                 StatusCode::MOVED_PERMANENTLY
                 | StatusCode::FOUND
                 | StatusCode::SEE_OTHER
@@ -107,7 +131,7 @@ impl HttpClient {
                     };
                     url = target;
                 }
-                status => return Err(TransferError::Status(status)),
+                _ => return Ok(response),
             }
         }
         Err(TransferError::TooManyRedirects)
@@ -118,6 +142,8 @@ impl HttpClient {
 pub struct FullResponse {
     response: Response,
     total: Option<i64>,
+    offset: i64,
+    validator: Option<String>,
 }
 
 /// Even on interruption the caller receives only offsets confirmed after drain.
@@ -142,7 +168,16 @@ impl FullResponse {
         if headers.contains_key(header::CONTENT_LENGTH) && total.is_none() {
             return Err(TransferError::InvalidResponse);
         }
-        Ok(Self { response, total })
+        Ok(Self {
+            response,
+            total,
+            offset: 0,
+            validator: None,
+        })
+    }
+
+    pub fn validator(&self) -> Option<&str> {
+        self.validator.as_deref()
     }
 
     pub fn final_url(&self) -> &Url {
@@ -158,11 +193,28 @@ impl FullResponse {
     /// Pass an exclusively created, empty file. Await this future through drain
     /// before releasing the run or replacing its target.
     pub async fn save(self, run: Run, file: File) -> Result<TransferReport, TransferError> {
-        let map = SegmentPlanner::default()
+        let (_control, stop) = tokio::sync::oneshot::channel();
+        self.save_controlled(run, file, stop, |_| {}).await
+    }
+
+    /// Stop is observed only between blocks. The callback receives confirmed
+    /// absolute positions, and the final report always follows writer drain.
+    pub async fn save_controlled(
+        self,
+        run: Run,
+        file: File,
+        stop: tokio::sync::oneshot::Receiver<()>,
+        progress: impl FnMut(Position),
+    ) -> Result<TransferReport, TransferError> {
+        let mut map = SegmentPlanner::default()
             .plan(self.total, false, false)
             .map_err(|_| TransferError::InvalidResponse)?;
+        if self.offset > 0 {
+            map.acknowledge(0, self.offset)
+                .map_err(|_| TransferError::InvalidResponse)?;
+        }
         let mut writer = Writer::start(run, file, map);
-        let result = self.copy(run, &mut writer).await;
+        let result = self.copy(run, &mut writer, stop, progress).await;
         let mut drain = writer.drain().await?;
         let outcome = match drain.failure {
             Some(error) => Err(error.into()),
@@ -180,21 +232,43 @@ impl FullResponse {
         })
     }
 
-    async fn copy(mut self, run: Run, writer: &mut Writer) -> Result<(), TransferError> {
+    async fn copy(
+        mut self,
+        run: Run,
+        writer: &mut Writer,
+        mut stop: tokio::sync::oneshot::Receiver<()>,
+        mut progress: impl FnMut(Position),
+    ) -> Result<(), TransferError> {
         let mut pos = Position {
             run,
             sequence: 0,
             segment: 0,
-            offset: 0,
+            offset: self.offset,
         };
-        while let Some(chunk) = timeout(IDLE, self.response.chunk())
-            .await
-            .map_err(|_| TransferError::Timeout)??
-        {
+        loop {
+            let chunk = tokio::select! {
+                biased;
+                _=&mut stop=>return Err(TransferError::Interrupted),
+                chunk=timeout(IDLE,self.response.chunk())=>chunk.map_err(|_|TransferError::Timeout)??,
+            };
+            let Some(chunk) = chunk else { break };
+            if self
+                .total
+                .is_some_and(|n| chunk.len() as i64 > n - pos.offset)
+            {
+                return Err(TransferError::InvalidResponse);
+            }
             for data in chunk.chunks(MAX_BLOCK) {
+                if !matches!(
+                    stop.try_recv(),
+                    Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+                ) {
+                    return Err(TransferError::Interrupted);
+                }
                 pos.sequence += 1;
                 let receipt = writer.enqueue(pos, data.into()).await?;
                 pos = receipt.await.map_err(|_| WriteError::Stopped)??;
+                progress(pos);
             }
         }
         Ok(())
