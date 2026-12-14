@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [0.6.18] - 2026-12-14
+
+- fix(engine): 发送产品标识以兼容清华镜像站范围请求
+
+变更文件：新增 0、修改 7、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/engine/src/transfer.rs`
+- 修改 `"docs/04-\344\270\213\350\275\275\345\274\225\346\223\216.md"`
+- 修改 `tests/stage_one.rs`
+
 ## [0.6.17] - 2026-12-14
 
 - test(engine): 增加公网下载跨会话断点验收

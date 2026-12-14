@@ -110,6 +110,7 @@ fn server(listener: TcpListener) -> (Vec<u8>, usize) {
             .collect::<Vec<_>>()
             .join("\n")
             .to_lowercase();
+        assert!(headers.contains(concat!("user-agent: rainfall/", env!("CARGO_PKG_VERSION"))));
         assert!(headers.contains("accept-encoding: identity"));
         let mut reply = |status: &str, extra: &str, size: usize| {
             write!(socket,"HTTP/1.1 {status}\r\nContent-Length: {size}\r\nConnection: close\r\nETag: \"file-v1\"\r\n{extra}\r\n").unwrap();

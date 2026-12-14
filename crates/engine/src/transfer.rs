@@ -137,6 +137,7 @@ impl HttpClient {
     fn build(builder: reqwest::ClientBuilder) -> Result<Self, TransferError> {
         Ok(Self(
             builder
+                .user_agent(concat!("Rainfall/", env!("CARGO_PKG_VERSION")))
                 .redirect(redirect::Policy::none())
                 .retry(retry::never())
                 .connect_timeout(CONNECT)
