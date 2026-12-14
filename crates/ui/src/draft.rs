@@ -52,7 +52,7 @@ impl Draft {
         self.error.set(fault);
         if fault.is_none() {
             w.close_dialog(cx);
-            for input in [&self.url, &self.name] {
+            for input in [&self.url, &self.name, &self.directory] {
                 input.update(cx, |s, cx| s.set_value("", w, cx));
             }
         }
@@ -80,6 +80,18 @@ impl Draft {
         if w.has_active_dialog(cx) {
             return;
         }
+        let path = self.controller.downloads();
+        self.directory.update(cx, |input, cx| {
+            input.set_placeholder(
+                if path.is_empty() {
+                    t::DEFAULT_DIR.to_owned()
+                } else {
+                    path
+                },
+                w,
+                cx,
+            )
+        });
         let fields = self.clone();
         let first = Cell::new(true);
         w.open_dialog(cx, move |dialog, w, cx| {

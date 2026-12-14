@@ -178,3 +178,7 @@ pub fn elapsed(seconds: u64) -> String {
 }
 
 pub const UNSAVED: &str = "设置无法保存，请检查 settings.json 的版本、内容和写入权限。";
+
+pub const DEFAULT_LOCATION: &str = "默认下载目录";
+pub const BROWSE: &str = "选择文件夹…";
+pub const SYSTEM_DIR: &str = "恢复默认";

@@ -117,6 +117,30 @@ impl Shell {
                 )
             })
     }
+    fn choose_directory(&mut self, cx: &mut Context<Self>) {
+        let selection = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = selection.await
+                && let Some(path) = paths
+                    .first()
+                    .filter(|p| p.is_absolute())
+                    .and_then(|p| p.to_str())
+            {
+                let _ = this.update(cx, |this, cx| {
+                    this.controller
+                        .configure(|p| p.directory = Some(path.to_owned()));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn settings(&self, cx: &Context<Self>) -> impl IntoElement {
         let border = cx.theme().border;
         let muted = cx.theme().muted_foreground;
@@ -185,6 +209,44 @@ impl Shell {
                     )
                     .when(section == 1, |view| {
                         view.child(div().text_color(muted).text_sm().mb_3().child(scope))
+                            .child(
+                                row(t::DEFAULT_LOCATION).child(
+                                    h_flex()
+                                        .gap_2()
+                                        .child(
+                                            Button::new("reset-directory")
+                                                .ghost()
+                                                .small()
+                                                .label(t::SYSTEM_DIR)
+                                                .disabled(
+                                                    self.controller
+                                                        .preferences()
+                                                        .directory
+                                                        .is_none(),
+                                                )
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.controller
+                                                        .configure(|p| p.directory = None);
+                                                    cx.notify()
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("choose-directory")
+                                                .outline()
+                                                .small()
+                                                .label(t::BROWSE)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.choose_directory(cx)
+                                                })),
+                                        ),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(muted)
+                                    .child(self.controller.downloads()),
+                            )
                             .children(limits.controls().into_iter().map(
                                 |(key, label, choices, index)| {
                                     row(label).child(

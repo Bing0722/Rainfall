@@ -21,6 +21,7 @@ pub struct Preferences {
     pub retries: u8,
     pub rate: i64,
     pub keep: bool,
+    pub directory: Option<String>,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -34,6 +35,7 @@ impl Default for Preferences {
             retries: 5,
             rate: 0,
             keep: true,
+            directory: None,
         }
     }
 }
@@ -48,7 +50,10 @@ impl Preferences {
             return Err(io::ErrorKind::InvalidData.into());
         }
         let p: Self = serde_json::from_value(value)?;
-        if p.theme > 2
+        if p.directory
+            .as_deref()
+            .is_some_and(|d| !Path::new(d).is_absolute())
+            || p.theme > 2
             || p.density > 2
             || p.overview > 2
             || !(1..=10).contains(&p.parallel)
@@ -140,12 +145,18 @@ mod tests {
         let path = dir.join("settings.json");
         let mut p = Preferences::load(&path).unwrap();
         p.save(&path).unwrap();
+        p.directory = Some(dir.to_string_lossy().into_owned());
         p.theme = 2;
         p.rate = RATES[3];
         p.keep = false;
         p.save(&path).unwrap();
         assert_eq!(Preferences::load(&path).unwrap(), p);
-        for invalid in ["{", r#"{"version":2}"#, r#"{"version":1,"density":3}"#] {
+        for invalid in [
+            r#"{"version":1,"directory":"relative"}"#,
+            "{",
+            r#"{"version":2}"#,
+            r#"{"version":1,"density":3}"#,
+        ] {
             fs::write(&path, invalid).unwrap();
             let (s, worker) = Settings::open(Some(dir.clone()));
             assert!(*s.failed.borrow());

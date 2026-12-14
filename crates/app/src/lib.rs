@@ -32,8 +32,10 @@ impl Controller {
     pub fn set_parallel(&self, count: u8) -> Result<(), Fault> {
         self.handle.set_parallel(count)
     }
-    pub fn downloads(&self) -> &str {
-        &self.downloads
+    pub fn downloads(&self) -> String {
+        self.preferences()
+            .directory
+            .unwrap_or_else(|| self.downloads.clone())
     }
     pub fn create(
         &self,
@@ -43,7 +45,7 @@ impl Controller {
         immediate: bool,
     ) -> Result<(), Fault> {
         let directory = if directory.trim().is_empty() {
-            self.downloads.clone()
+            self.downloads()
         } else {
             directory.trim().to_owned()
         };
