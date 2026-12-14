@@ -161,6 +161,12 @@ impl Row {
     pub fn error(&self) -> Option<&str> {
         self.record.error.as_deref()
     }
+    pub fn target(&self) -> Option<&std::path::Path> {
+        self.record.path.as_deref().map(std::path::Path::new)
+    }
+    pub fn can_open(&self) -> bool {
+        self.state() == Completed && self.target().is_some()
+    }
     pub fn can_remove(&self) -> bool {
         self.state() != Pausing
     }
@@ -256,6 +262,7 @@ fn command_availability_ignores_pausing() {
             row.can_pause(),
             matches!(state, Queued | Probing | Downloading | WaitingRetry)
         );
+        assert!(!row.can_open());
         assert_eq!(row.can_remove(), state != Pausing);
         assert_eq!(row.can_resume(), matches!(state, Paused | Failed));
     }

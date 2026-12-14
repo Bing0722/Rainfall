@@ -362,6 +362,8 @@ impl Shell {
                     .when(self.details, |view| {
                         view.child(
                             v_flex()
+                                .id("details-body")
+                                .overflow_y_scroll()
                                 .w(panel_width(w))
                                 .h_full()
                                 .p_4()
@@ -376,6 +378,26 @@ impl Shell {
                                             .child(row.name().to_owned()),
                                     )
                                     .child(t::state(row.state()))
+                                    .when(row.can_open(), |v| {
+                                        v.child(
+                                            Button::new("open-file")
+                                                .outline()
+                                                .label(t::OPEN_FILE)
+                                                .on_click(|_, w, cx| {
+                                                    w.dispatch_action(Box::new(OpenFile), cx)
+                                                }),
+                                        )
+                                    })
+                                    .when(row.target().is_some(), |v| {
+                                        v.child(
+                                            Button::new("reveal-file")
+                                                .outline()
+                                                .label(t::REVEAL)
+                                                .on_click(|_, w, cx| {
+                                                    w.dispatch_action(Box::new(RevealFile), cx)
+                                                }),
+                                        )
+                                    })
                                     .child(list::bytes(row.downloaded()))
                                     .child(
                                         div().text_color(muted).child(
@@ -586,6 +608,16 @@ impl Shell {
             }
         }
         cx.notify();
+    }
+}
+
+pub(super) fn open(row: &Row, reveal: bool, cx: &App) {
+    if let Some(path) = row.target() {
+        if reveal {
+            cx.reveal_path(path)
+        } else if row.can_open() {
+            cx.open_with_system(path)
+        }
     }
 }
 

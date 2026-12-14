@@ -6,6 +6,22 @@
 
 ## [Unreleased]
 
+## [0.6.13] - 2026-12-14
+
+- feat(ui): 为已下载文件接入系统打开与定位命令
+
+变更文件：新增 0、修改 9、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/lib.rs`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `"docs/05-\347\225\214\351\235\242\350\256\276\350\256\241.md"`
+
 ## [0.6.12] - 2026-12-13
 
 - feat(engine): 排空活动写入后安全移除任务记录

@@ -30,6 +30,8 @@ gpui_kit::actions!(
         PauseVisible,
         ResumeVisible,
         CopyAddress,
+        OpenFile,
+        RevealFile,
         RemoveRecord,
         QuitApplication,
         NewDownload,
@@ -67,6 +69,8 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>) {
                 KeyBinding::new("f6", FocusDownloads, Some("Rainfall")),
                 KeyBinding::new("ctrl-shift-p", PauseVisible, Some("Rainfall")),
                 KeyBinding::new("f5", ResumeVisible, Some("Rainfall")),
+                KeyBinding::new("enter", OpenFile, Some("DataTable")),
+                KeyBinding::new("ctrl-enter", RevealFile, Some("DataTable")),
                 KeyBinding::new("delete", RemoveRecord, Some("DataTable")),
                 KeyBinding::new("ctrl-c", CopyAddress, Some("DataTable")),
                 KeyBinding::new("ctrl-q", QuitApplication, None),
@@ -193,8 +197,15 @@ impl Shell {
         let table = cx.new(|cx| {
             TableState::new(downloads::Downloads::new(window), window, cx).row_selectable(true)
         });
-        cx.subscribe(&table, |_, _, _: &TableEvent, cx| cx.notify())
-            .detach();
+        cx.subscribe(&table, |_, table, event: &TableEvent, cx| {
+            if let TableEvent::DoubleClickedRow(index) = event
+                && let Some(row) = table.read(cx).delegate().list.row(*index)
+            {
+                downloads::open(row, false, cx)
+            }
+            cx.notify()
+        })
+        .detach();
         cx.subscribe_in(&search, window, |this, input, event, w, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.focus_downloads(w, cx);
@@ -263,6 +274,16 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &CopyAddress, _, cx| {
                 if let Some(row) = this.selected(cx) {
                     cx.write_to_clipboard(ClipboardItem::new_string(row.url().to_owned()))
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenFile, _, cx| {
+                if let Some(row) = this.selected(cx) {
+                    downloads::open(&row, false, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &RevealFile, _, cx| {
+                if let Some(row) = this.selected(cx) {
+                    downloads::open(&row, true, cx)
                 }
             }))
             .on_action(cx.listener(|this, _: &RemoveRecord, w, cx| this.remove_record(w, cx)))
