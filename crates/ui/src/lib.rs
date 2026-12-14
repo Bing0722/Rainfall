@@ -192,7 +192,6 @@ struct Shell {
     focus: FocusHandle,
     search: Entity<InputState>,
     table: Entity<TableState<downloads::Downloads>>,
-    details: bool,
     draft: draft::Draft,
     pages: pages::Pages,
     controller: Controller,
@@ -205,8 +204,10 @@ impl Shell {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t::SEARCH));
+        let shell = cx.weak_entity();
         let table = cx.new(|cx| {
-            TableState::new(downloads::Downloads::new(window), window, cx).row_selectable(true)
+            TableState::new(downloads::Downloads::new(window, shell), window, cx)
+                .row_selectable(true)
         });
         cx.subscribe(&table, |_, table, event: &TableEvent, cx| {
             if let TableEvent::DoubleClickedRow(index) = event
@@ -245,7 +246,6 @@ impl Shell {
             focus,
             search,
             table,
-            details: false,
             draft: draft::Draft::new(window, cx, controller.clone()),
             controller,
             fault: None,
@@ -258,12 +258,6 @@ impl Shell {
     fn clear(&mut self, _: &ClearSearch, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         self.focus.focus(window, cx);
-    }
-
-    fn toggle_details(&mut self, _: &Details, window: &mut Window, cx: &mut Context<Self>) {
-        self.pages.current = 0;
-        self.details = !self.details;
-        self.resize(window, cx);
     }
 }
 
@@ -287,9 +281,13 @@ impl Render for Shell {
                     cx.write_to_clipboard(ClipboardItem::new_string(row.url().to_owned()))
                 }
             }))
-            .on_action(cx.listener(|this, _: &OpenFile, _, cx| {
+            .on_action(cx.listener(|this, _: &OpenFile, w, cx| {
                 if let Some(row) = this.selected(cx) {
-                    downloads::open(&row, false, cx)
+                    if row.can_open() {
+                        downloads::open(&row, false, cx)
+                    } else {
+                        this.show_details(&Details, w, cx)
+                    }
                 }
             }))
             .on_action(cx.listener(|this, _: &RevealFile, _, cx| {
@@ -305,7 +303,7 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &RemoveRecord, w, cx| this.remove_record(w, cx)))
             .on_action(cx.listener(Self::clear))
-            .on_action(cx.listener(Self::toggle_details))
+            .on_action(cx.listener(Self::show_details))
             .on_action(cx.listener(|this, _: &ToggleTransfer, w, cx| this.toggle(w, cx)))
             .on_action(cx.listener(|this, _: &ShowDownloads, w, cx| this.navigate(0, w, cx)))
             .on_action(cx.listener(|this, _: &Statistics, w, cx| this.navigate(1, w, cx)))

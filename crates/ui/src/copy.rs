@@ -22,12 +22,12 @@ pub const KEYS: [(&str, &str); 15] = [
     ("上一页 / 下一页", "Ctrl+Shift+Tab / Ctrl+Tab"),
     (NEW, "Ctrl+N"),
     (SEARCH, "Ctrl+F"),
-    ("切换详情窗格", "Ctrl+I"),
+    (DETAILS, "Ctrl+I"),
     ("设置", "Ctrl+,"),
     ("聚焦下载列表", "F6"),
     ("暂停可见任务", "Ctrl+Shift+P"),
     ("继续可续传的暂停任务", "F5"),
-    ("复制链接", "Ctrl+C"),
+    (COPY_URL, "Ctrl+C"),
     (OPEN_FILE, "Enter"),
     (REVEAL, "Ctrl+Enter"),
     (RETRY_NOW, "Ctrl+R"),
@@ -48,13 +48,20 @@ pub const NEW_HINT: &str = "新建下载…  Ctrl+N";
 pub const PAUSE: &str = "暂停";
 pub const RESUME: &str = "继续";
 
-pub const DETAILS: &str = "详情窗格  Ctrl+I";
+pub const DETAILS: &str = "任务详情";
+pub const DETAIL_HINT: &str = "查看任务详情  Ctrl+I";
+pub const COPY_URL: &str = "复制链接";
+pub const GONE: &str = "任务已移除";
+pub const TRANSFERRED: &str = "已下载";
+pub const CURRENT_RATE: &str = "下载速度";
+pub const REMAINING: &str = "剩余时间";
+pub const LOCATION: &str = "保存位置";
 pub const EMPTY: &str = "还没有下载任务";
 pub const CLEAR: &str = "清空搜索";
 pub fn no_match(query: &str) -> String {
     format!("没有匹配“{query}”的任务")
 }
-pub const LOCAL: &str = "本机状态";
+
 pub const ACTIVE: &str = "进行中";
 pub const QUEUED: &str = "等待中";
 pub const SPEED: &str = "总速度";

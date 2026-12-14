@@ -14,6 +14,9 @@ impl TaskList {
     pub fn row(&self, index: usize) -> Option<&Row> {
         self.rows.get(self.visible.get(index)?)
     }
+    pub(super) fn by_id(&self, id: i64) -> Option<&Row> {
+        self.rows.get(&id)
+    }
     pub fn position(&self, id: i64) -> Option<usize> {
         self.visible.iter().position(|&key| key == id)
     }
