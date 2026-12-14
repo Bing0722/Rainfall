@@ -1,0 +1,160 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, mpsc},
+};
+use tokio::sync::watch;
+
+pub const RATES: [i64; 6] = [0, 1_000_000, 2_000_000, 5_000_000, 10_000_000, 20_000_000];
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    version: u32,
+    pub theme: usize,
+    pub density: usize,
+    pub overview: usize,
+    pub parallel: usize,
+    pub connections: u8,
+    pub retries: u8,
+    pub rate: i64,
+    pub keep: bool,
+}
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            theme: 0,
+            density: 0,
+            overview: 0,
+            parallel: 3,
+            connections: 4,
+            retries: 5,
+            rate: 0,
+            keep: true,
+        }
+    }
+}
+impl Preferences {
+    fn load(path: &Path) -> io::Result<Self> {
+        let bytes = match fs::read(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            result => result?,
+        };
+        let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+        if value.get("version").and_then(|v| v.as_u64()) != Some(1) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let p: Self = serde_json::from_value(value)?;
+        if p.theme > 2
+            || p.density > 2
+            || p.overview > 2
+            || !(1..=10).contains(&p.parallel)
+            || !(1..=6).contains(&p.connections)
+            || p.retries > 5
+            || !RATES.contains(&p.rate)
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(p)
+    }
+    fn save(&self, path: &Path) -> io::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?
+        }
+        let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+        let mut file = fs::File::create_new(&temp)?;
+        let result = (|| {
+            file.write_all(&serde_json::to_vec_pretty(self)?)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temp, path)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(temp);
+        }
+        result
+    }
+}
+
+/// Only the latest snapshot is needed. One writer serializes replacements.
+#[derive(Clone)]
+pub(crate) struct Settings {
+    latest: Arc<Mutex<Preferences>>,
+    wake: mpsc::SyncSender<bool>,
+    failed: watch::Sender<bool>,
+}
+impl Settings {
+    pub fn open(directory: Option<PathBuf>) -> (Self, std::thread::JoinHandle<()>) {
+        let path = directory.map(|d| d.join("settings.json"));
+        let loaded = path.as_deref().map(Preferences::load).transpose();
+        let failed = watch::Sender::new(loaded.is_err());
+        let writable = loaded.is_ok();
+        let latest = Arc::new(Mutex::new(loaded.ok().flatten().unwrap_or_default()));
+        let (wake, rx) = mpsc::sync_channel(1);
+        let settings = Self {
+            latest: latest.clone(),
+            wake,
+            failed: failed.clone(),
+        };
+        let writer = std::thread::spawn(move || {
+            while let Ok(false) = rx.recv() {
+                if writable && let Some(path) = &path {
+                    let snapshot = latest.lock().unwrap().clone();
+                    failed.send_replace(snapshot.save(path).is_err());
+                }
+            }
+        });
+        (settings, writer)
+    }
+    pub fn snapshot(&self) -> Preferences {
+        self.latest.lock().unwrap().clone()
+    }
+    pub fn close(&self) {
+        let _ = self.wake.send(true);
+    }
+}
+
+impl super::Controller {
+    pub fn preferences(&self) -> Preferences {
+        self.settings.snapshot()
+    }
+    pub fn settings_failed(&self) -> bool {
+        *self.settings.failed.borrow()
+    }
+    pub fn configure(&self, change: impl FnOnce(&mut Preferences)) {
+        change(&mut self.settings.latest.lock().unwrap());
+        let _ = self.settings.wake.try_send(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn replaces_and_validates_preferences() {
+        let dir = std::env::temp_dir().join(format!("rainfall-settings-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let mut p = Preferences::load(&path).unwrap();
+        p.save(&path).unwrap();
+        p.theme = 2;
+        p.rate = RATES[3];
+        p.keep = false;
+        p.save(&path).unwrap();
+        assert_eq!(Preferences::load(&path).unwrap(), p);
+        for invalid in ["{", r#"{"version":2}"#, r#"{"version":1,"density":3}"#] {
+            fs::write(&path, invalid).unwrap();
+            let (s, worker) = Settings::open(Some(dir.clone()));
+            assert!(*s.failed.borrow());
+            s.wake.send(false).unwrap();
+            s.close();
+            worker.join().unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
+        }
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+}

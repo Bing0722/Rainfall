@@ -1,9 +1,11 @@
 //! The runtime and SQLite owner live off the window thread.
 pub mod desktop;
+mod settings;
 use TaskState::*;
 use directories::{BaseDirs, UserDirs};
 use rainfall_engine::scheduler::{self, Event, Handle, Spec, TaskRecord, TaskStore};
 pub use rainfall_engine::scheduler::{Fault, TaskState};
+pub use settings::{Preferences, RATES};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -14,6 +16,7 @@ use std::{
 #[derive(Clone)]
 pub struct Controller {
     handle: Handle,
+    settings: settings::Settings,
     downloads: String,
 }
 impl Controller {
@@ -65,11 +68,15 @@ impl Controller {
 /// The composition root waits only after the last window is gone.
 pub struct Session {
     handle: Handle,
+    settings: settings::Settings,
+    writer: std::thread::JoinHandle<()>,
     finished: mpsc::Receiver<()>,
 }
 impl Session {
     pub fn shutdown(self) -> bool {
         self.handle.shutdown();
+        self.settings.close();
+        let _ = self.writer.join();
         self.finished.recv_timeout(Duration::from_secs(3)).is_ok()
     }
 }
@@ -81,6 +88,14 @@ pub fn data_directory() -> Option<PathBuf> {
 pub fn start<S: TaskStore>(
     factory: impl FnOnce() -> Result<S, Fault> + Send + 'static,
 ) -> (Session, Controller, Feed) {
+    start_in(None, factory)
+}
+pub fn start_in<S: TaskStore>(
+    directory: Option<PathBuf>,
+    factory: impl FnOnce() -> Result<S, Fault> + Send + 'static,
+) -> (Session, Controller, Feed) {
+    let (settings, writer) = settings::Settings::open(directory);
+    let p = settings.snapshot();
     let (handle, inbox, events) = scheduler::channels();
     let (done, finished) = mpsc::channel();
     let downloads = UserDirs::new()
@@ -88,7 +103,13 @@ pub fn start<S: TaskStore>(
         .unwrap_or_default();
     std::thread::spawn(move || {
         if let Ok(runtime) = tokio::runtime::Runtime::new() {
-            runtime.block_on(inbox.run(factory()));
+            runtime.block_on(inbox.run_configured(
+                factory(),
+                p.connections,
+                p.parallel,
+                p.retries,
+                p.rate,
+            ));
             drop(runtime);
             let _ = done.send(());
         }
@@ -97,8 +118,14 @@ pub fn start<S: TaskStore>(
         Session {
             handle: handle.clone(),
             finished,
+            settings: settings.clone(),
+            writer,
         },
-        Controller { handle, downloads },
+        Controller {
+            handle,
+            downloads,
+            settings,
+        },
         Feed {
             events,
             samples: HashMap::new(),

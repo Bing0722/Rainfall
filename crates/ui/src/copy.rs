@@ -5,7 +5,7 @@ pub const SEARCH: &str = "搜索下载任务";
 pub const DOWNLOADS: &str = "下载";
 pub const PAGES: [&str; 3] = [DOWNLOADS, "统计", "设置"];
 pub const APPEARANCE: &str = "外观";
-pub const SCOPE: &str = "更改立即生效，仅在本次运行期间保留。";
+pub const SCOPE: &str = "更改立即生效并自动保存。";
 pub const THEME: &str = "主题";
 pub const THEMES: [&str; 3] = ["跟随系统", "浅色", "深色"];
 pub const DENSITY: &str = "表格密度";
@@ -176,3 +176,5 @@ pub fn elapsed(seconds: u64) -> String {
         seconds % 60
     )
 }
+
+pub const UNSAVED: &str = "设置无法保存，请检查 settings.json 的版本、内容和写入权限。";

@@ -245,6 +245,18 @@ impl Inbox {
 
     /// Limit simultaneous requests per task without repartitioning restored maps.
     pub async fn run_with_limit(self, store: Result<impl TaskStore, Fault>, limit: u8) {
+        self.run_configured(store, limit, 3, 5, 0).await
+    }
+
+    /// Apply restored limits before scheduling any queued work.
+    pub async fn run_configured(
+        self,
+        store: Result<impl TaskStore, Fault>,
+        limit: u8,
+        parallel: usize,
+        retry_limit: u8,
+        rate: i64,
+    ) {
         let events = self.events.clone();
         let result = async {
             let mut scheduler = Scheduler {
@@ -255,12 +267,13 @@ impl Inbox {
                 workers: JoinSet::new(),
                 pending_removal: Default::default(),
                 last_id: 0,
-                parallel: 3,
-                retry_limit: 5,
+                parallel: parallel.clamp(1, 10),
+                retry_limit,
                 budgets: HashMap::new(),
                 limit,
                 client: Arc::new(HttpClient::new().map_err(|_| Fault::Worker)?),
             };
+            scheduler.client.limiter().set(None, rate.max(0));
             scheduler.restore()?;
             scheduler.drive().await
         }

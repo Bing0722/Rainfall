@@ -29,7 +29,7 @@ impl TaskStore for Repository {
 }
 
 pub fn start(directory: Option<PathBuf>) -> (Session, Controller, Feed) {
-    rainfall_app::start(move || {
+    rainfall_app::start_in(directory.clone(), move || {
         let directory = directory.ok_or(Fault::Storage)?;
         std::fs::create_dir_all(&directory).map_err(|_| Fault::Storage)?;
         TaskRepository::open_directory(&directory)

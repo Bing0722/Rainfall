@@ -12,6 +12,14 @@ pub(super) struct Pages {
 }
 
 impl Pages {
+    pub(super) fn restored(p: &rainfall_app::Preferences) -> Self {
+        Self {
+            theme: p.theme,
+            density: p.density,
+            overview: p.overview,
+            ..Self::default()
+        }
+    }
     pub(super) fn sync_theme(&self, w: &mut Window, cx: &mut App) {
         match self.theme {
             1 => Theme::change(ThemeMode::Light, Some(w), cx),
@@ -113,6 +121,11 @@ impl Shell {
         let border = cx.theme().border;
         let muted = cx.theme().muted_foreground;
         let section = self.pages.section;
+        let scope = if self.controller.settings_failed() {
+            t::UNSAVED
+        } else {
+            t::SCOPE
+        };
         let limits = *cx.global::<Limits>();
         let row = |label: &'static str| {
             h_flex()
@@ -171,7 +184,7 @@ impl Shell {
                             .child([t::APPEARANCE, t::DOWNLOADS, t::SHORTCUTS][section]),
                     )
                     .when(section == 1, |view| {
-                        view.child(div().text_color(muted).text_sm().mb_3().child(t::SCOPE))
+                        view.child(div().text_color(muted).text_sm().mb_3().child(scope))
                             .children(limits.controls().into_iter().map(
                                 |(key, label, choices, index)| {
                                     row(label).child(
@@ -206,7 +219,7 @@ impl Shell {
                         }))
                     })
                     .when(section == 0, |view| {
-                        view.child(div().text_color(muted).text_sm().mb_3().child(t::SCOPE))
+                        view.child(div().text_color(muted).text_sm().mb_3().child(scope))
                             .child(
                                 row(t::THEME).child(
                                     TabBar::new("theme")
@@ -216,6 +229,7 @@ impl Shell {
                                         .selected_index(self.pages.theme)
                                         .on_click(cx.listener(|this, i: &usize, w, cx| {
                                             this.pages.theme = *i;
+                                            this.controller.configure(|p| p.theme = *i);
                                             this.pages.sync_theme(w, cx);
                                             cx.notify();
                                         })),
@@ -230,6 +244,7 @@ impl Shell {
                                         .selected_index(self.pages.density)
                                         .on_click(cx.listener(|this, i: &usize, _, cx| {
                                             this.pages.density = *i;
+                                            this.controller.configure(|p| p.density = *i);
                                             cx.notify();
                                         })),
                                 ),
@@ -243,6 +258,7 @@ impl Shell {
                                         .selected_index(self.pages.overview)
                                         .on_click(cx.listener(|this, i: &usize, _, cx| {
                                             this.pages.overview = *i;
+                                            this.controller.configure(|p| p.overview = *i);
                                             cx.notify();
                                         })),
                                 ),
@@ -264,14 +280,17 @@ pub(super) struct Limits {
 impl Global for Limits {}
 type Control = (&'static str, &'static str, &'static [&'static str], usize);
 impl Limits {
-    pub fn new(tray: bool) -> Self {
+    pub fn new(tray: bool, p: &rainfall_app::Preferences) -> Self {
         Self {
-            parallel: 2,
-            connections: 3,
-            retries: 5,
-            speed: 0,
+            parallel: p.parallel - 1,
+            connections: usize::from(p.connections) - 1,
+            retries: usize::from(p.retries),
+            speed: rainfall_app::RATES
+                .iter()
+                .position(|r| *r == p.rate)
+                .unwrap_or_default(),
             tray,
-            keep: tray,
+            keep: p.keep,
         }
     }
     pub fn rate(self) -> &'static str {
@@ -320,7 +339,7 @@ impl Limits {
                 self.retries = i
             }
             "speed" => {
-                control.set_rate(None, [0, 1, 2, 5, 10, 20][i] * 1_000_000)?;
+                control.set_rate(None, rainfall_app::RATES[i])?;
                 self.speed = i
             }
             "close" => {
@@ -333,6 +352,13 @@ impl Limits {
             }
             _ => return Err(Fault::Invalid),
         }
+        control.configure(|p| {
+            p.parallel = self.parallel + 1;
+            p.connections = (self.connections + 1) as u8;
+            p.retries = self.retries as u8;
+            p.rate = rainfall_app::RATES[self.speed];
+            p.keep = self.keep;
+        });
         Ok(())
     }
 }
@@ -354,13 +380,13 @@ mod tests {
     }
     #[test]
     fn download_defaults_match_engine_and_hide_unavailable_tray() {
-        let controls = Limits::new(false).controls();
+        let controls = Limits::new(false, &Default::default()).controls();
         assert_eq!(controls.len(), 4);
         let values: Vec<_> = controls
             .iter()
             .map(|(_, _, choices, index)| choices[*index])
             .collect();
         assert_eq!(values, ["3", "4", "5", t::UNLIMITED]);
-        assert_eq!(Limits::new(true).controls().len(), 5);
+        assert_eq!(Limits::new(true, &Default::default()).controls().len(), 5);
     }
 }

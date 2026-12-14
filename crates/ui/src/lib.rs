@@ -102,8 +102,8 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                 [rgb.r, rgb.g, rgb.b].map(|c| (c * 255.).round() as u8),
             );
             cx.set_global(traffic::History::default());
-            cx.set_global(pages::Limits::new(desktop.has_tray()));
-            if desktop.has_tray() {
+            let p=controller.preferences();cx.set_global(pages::Limits::new(desktop.has_tray(),&p));
+            if desktop.has_tray() && p.keep {
                 cx.set_quit_mode(QuitMode::Explicit)
             }
             cx.spawn(async move |cx| {
@@ -111,6 +111,7 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                 #[cfg(feature = "desktop-test")]
                 let mut probe = _seconds.map(soak::Probe::new);
                 let mut action = Action::Show;
+                let mut failed = controller.settings_failed();
                 let mut last_sample = std::time::Instant::now();
                 loop {
                     #[cfg(feature = "desktop-test")]
@@ -184,7 +185,9 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                     if elapsed >= traffic::PERIOD {
                         last_sample = now;
                         cx.update(|cx| {
-                            if cx.global_mut::<traffic::History>().sample(now, elapsed, desktop.written_bytes())
+                            let changed = failed != controller.settings_failed();
+                            failed = controller.settings_failed();
+                            if (cx.global_mut::<traffic::History>().sample(now, elapsed, desktop.written_bytes()) || changed)
                                 && let Some((_, shell)) = &current
                             {
                                 shell.update(cx, |_, cx| cx.notify());
@@ -216,6 +219,8 @@ struct Shell {
 
 impl Shell {
     fn new(window: &mut Window, cx: &mut Context<Self>, controller: Controller) -> Self {
+        let pages = pages::Pages::restored(&controller.preferences());
+        pages.sync_theme(window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t::SEARCH));
@@ -266,7 +271,7 @@ impl Shell {
             fault: None,
             ready: false,
 
-            pages: pages::Pages::default(),
+            pages,
         }
     }
 
