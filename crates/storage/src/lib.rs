@@ -210,6 +210,7 @@ impl TaskRepository {
                 directory: row.get("directory")?,
                 name: row.get("name")?,
                 path: row.get("path")?,
+                local: Default::default(),
                 identity: row.get("identity")?,
                 validator: row.get("validator")?,
                 error: row.get("error")?,

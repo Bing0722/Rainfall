@@ -21,7 +21,7 @@ impl TaskList {
         self.visible.iter().position(|&key| key == id)
     }
     pub fn status(&self, index: usize) -> Option<&'static str> {
-        self.row(index).map(|row| t::state(row.state()))
+        self.row(index).map(t::status)
     }
     pub(super) fn count(&self) -> usize {
         self.visible.len()

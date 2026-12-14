@@ -7,7 +7,7 @@ mod settings;
 use TaskState::*;
 use directories::{BaseDirs, UserDirs};
 use rainfall_engine::scheduler::{self, Event, Handle, Spec, TaskRecord, TaskStore};
-pub use rainfall_engine::scheduler::{Fault, TaskState};
+pub use rainfall_engine::scheduler::{Fault, LocalFile, TaskState};
 pub use releases::{Release, valid_repository};
 pub use settings::{Preferences, RATES};
 use std::{
@@ -205,8 +205,11 @@ impl Row {
     pub fn target(&self) -> Option<&std::path::Path> {
         self.record.path.as_deref().map(std::path::Path::new)
     }
+    pub fn local(&self) -> LocalFile {
+        self.record.local
+    }
     pub fn can_open(&self) -> bool {
-        self.state() == Completed && self.target().is_some()
+        self.local() == LocalFile::Normal && self.state() == Completed && self.target().is_some()
     }
     pub fn can_retry_now(&self) -> bool {
         self.state() == WaitingRetry
@@ -221,7 +224,7 @@ impl Row {
         matches!(self.state(), Paused | Failed)
     }
     pub fn needs_restart(&self) -> bool {
-        scheduler::requires_restart(&self.record)
+        self.local() != LocalFile::Normal || scheduler::requires_restart(&self.record)
     }
     pub fn resumable(&self) -> bool {
         self.record.validator.is_some()

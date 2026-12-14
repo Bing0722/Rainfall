@@ -109,6 +109,15 @@ pub fn fault(f: Fault) -> &'static str {
         Fault::Full => "队列已满，操作未受理。请稍后重试。",
     }
 }
+pub fn status(row: &rainfall_app::Row) -> &'static str {
+    use rainfall_app::LocalFile::*;
+    match row.local() {
+        Normal => state(row.state()),
+        Missing => "文件不存在",
+        Modified => "文件已修改",
+        Unavailable => "无法检查文件",
+    }
+}
 pub fn state(state: TaskState) -> &'static str {
     use TaskState::*;
     match state {

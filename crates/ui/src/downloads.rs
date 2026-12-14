@@ -143,6 +143,7 @@ impl TableDelegate for Downloads {
             _ => {
                 use TaskState::*;
                 let icon = match row.state() {
+                    _ if row.local() != rainfall_app::LocalFile::Normal => Glyph::CircleAlert,
                     Queued => Glyph::Clock,
                     Probing => Glyph::Search,
                     Downloading => Glyph::ArrowDown,
@@ -158,7 +159,10 @@ impl TableDelegate for Downloads {
                     .when(row.state() == Downloading, |v| {
                         v.text_color(cx.theme().chart_2)
                     })
-                    .when(row.error().is_some(), |v| v.text_color(cx.theme().danger))
+                    .when(
+                        row.error().is_some() || row.local() != rainfall_app::LocalFile::Normal,
+                        |v| v.text_color(cx.theme().danger),
+                    )
                     .child(Icon::new(icon).small())
                     .child(self.list.status(i).unwrap_or_default())
                     .into_any_element()
@@ -441,7 +445,7 @@ impl Shell {
                 t::UNKNOWN.into()
             };
             let muted = cx.theme().muted_foreground;
-            let status = t::state(row.state());
+            let status = t::status(row);
             let path = row
                 .path()
                 .strip_prefix(r"\\?\")

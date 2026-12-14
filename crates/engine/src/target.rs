@@ -1,5 +1,5 @@
 //! Blocking operations. Keep the verified handle open until the writer drains.
-use rainfall_domain::{TaskRecord, download_name};
+use rainfall_domain::{LocalFile, TaskRecord, download_name};
 use std::{
     fs::{File, OpenOptions},
     io,
@@ -106,16 +106,73 @@ pub fn verify(task: &TaskRecord) -> Result<(), TargetError> {
     check(task, &file)
 }
 
+fn modified(file: &File) -> io::Result<u128> {
+    file.metadata()?
+        .modified()?
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .map_err(io::Error::other)
+}
+
+pub fn inspect(task: &TaskRecord) -> LocalFile {
+    let Some(path) = &task.path else {
+        return LocalFile::Normal;
+    };
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return LocalFile::Missing,
+        Err(_) => return LocalFile::Unavailable,
+    };
+    match check(task, &file) {
+        Ok(()) => LocalFile::Normal,
+        Err(TargetError::Changed) => LocalFile::Modified,
+        Err(_) => LocalFile::Unavailable,
+    }
+}
+
+/// Capture the time only after the last writer has closed its handle.
+pub fn checkpoint(task: &TaskRecord) -> Result<String, TargetError> {
+    let file = File::open(task.path.as_deref().ok_or(TargetError::Changed)?)?;
+    check(task, &file)?;
+    Ok(format!("{}|{}", identity(&file)?, modified(&file)?))
+}
+
+pub fn begin_write(task: &mut TaskRecord) {
+    if let Some(key) = task.identity.as_mut()
+        && let Some(i) = key.find('|')
+    {
+        key.truncate(i)
+    }
+}
+
 fn check(task: &TaskRecord, file: &File) -> Result<(), TargetError> {
     let meta = file.metadata()?;
     let expected = task
         .segments
         .total()
         .unwrap_or_else(|| task.segments.downloaded());
-    if !meta.is_file()
-        || task.identity.as_ref() != Some(&identity(file)?)
-        || meta.len() != expected as u64
+    let key = task.identity.as_deref().ok_or(TargetError::Changed)?;
+    let (id, time) = key
+        .split_once('|')
+        .map_or((key, None), |(id, time)| (id, Some(time)));
+    if let Some(time) = time
+        && time.parse::<u128>().ok() != Some(modified(file)?)
     {
+        return Err(TargetError::Changed);
+    }
+    if time.is_none()
+        && matches!(
+            task.state,
+            rainfall_domain::TaskState::Completed
+                | rainfall_domain::TaskState::Paused
+                | rainfall_domain::TaskState::Failed
+        )
+        && task.updated_at > 0
+        && modified(file)? / 1_000_000 > task.updated_at as u128
+    {
+        return Err(TargetError::Changed);
+    }
+    if !meta.is_file() || id != identity(file)? || meta.len() != expected as u64 {
         return Err(TargetError::Changed);
     }
     Ok(())
@@ -153,15 +210,27 @@ fn independent_claims_and_replacement_guard() {
         drop(reserve(&mut record, "", "").unwrap());
         record
     };
-    let (a, b) = std::thread::scope(|scope| {
+    let (mut a, b) = std::thread::scope(|scope| {
         let one = scope.spawn(claim);
         let two = claim();
         (one.join().unwrap(), two)
     });
     assert_ne!(a.name, b.name);
     drop(reopen(&a).unwrap());
+    a.identity = Some(checkpoint(&a).unwrap());
+    assert_eq!(inspect(&a), LocalFile::Normal);
     let path = a.path.as_ref().unwrap();
     let moved = dir.join("moved");
+    std::fs::rename(path, &moved).unwrap();
+    assert_eq!(inspect(&a), LocalFile::Missing);
+    std::fs::rename(&moved, path).unwrap();
+    assert_eq!(inspect(&a), LocalFile::Normal);
+    let file = File::options().write(true).open(path).unwrap();
+    file.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1))
+        .unwrap();
+    drop(file);
+    assert_eq!(inspect(&a), LocalFile::Modified);
+    assert!(reopen(&a).is_err());
     std::fs::rename(path, &moved).unwrap();
     assert!(verify(&a).is_err());
     std::fs::write(path, b"new").unwrap();

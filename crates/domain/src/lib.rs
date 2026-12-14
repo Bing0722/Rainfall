@@ -5,4 +5,4 @@ pub use state::{TaskState, TaskStateMachine};
 mod segments;
 pub use segments::{Segment, SegmentError, SegmentMap};
 mod record;
-pub use record::{Priority, TaskRecord};
+pub use record::{LocalFile, Priority, TaskRecord};

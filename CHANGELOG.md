@@ -6,6 +6,30 @@
 
 ## [Unreleased]
 
+## [0.6.31] - 2026-12-14
+
+- feat(engine): 检测下载文件缺失或被修改
+
+变更文件：新增 0、修改 17、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/lib.rs`
+- 修改 `crates/domain/src/lib.rs`
+- 修改 `crates/domain/src/record.rs`
+- 修改 `crates/engine/src/scheduler.rs`
+- 修改 `crates/engine/src/target.rs`
+- 修改 `crates/storage/src/lib.rs`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/list.rs`
+- 修改 `"docs/03-\351\242\206\345\237\237\346\250\241\345\236\213.md"`
+- 修改 `"docs/05-\347\225\214\351\235\242\350\256\276\350\256\241.md"`
+- 修改 `"docs/06-\345\267\245\347\250\213\344\270\216\344\272\244\344\273\230.md"`
+- 修改 `"docs/07-\350\256\276\350\256\241\345\206\263\347\255\226.md"`
+
 ## [0.6.30] - 2026-12-14
 
 - feat(app): 重复启动时唤醒已有 Rainfall 窗口

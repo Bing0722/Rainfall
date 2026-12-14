@@ -9,6 +9,16 @@ pub enum Priority {
     High = 1,
 }
 
+/// A transient observation of the saved path, independent of transfer state.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LocalFile {
+    #[default]
+    Normal,
+    Missing,
+    Modified,
+    Unavailable,
+}
+
 /// One atomic checkpoint. Only the scheduler changes the state, generation or
 /// sequence. A missing path means no destination has been reserved yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +36,7 @@ pub struct TaskRecord {
     pub directory: String,
     pub name: String,
     pub path: Option<String>,
+    pub local: LocalFile,
     pub identity: Option<String>,
     pub validator: Option<String>,
     pub segments: SegmentMap,
@@ -48,6 +59,7 @@ impl TaskRecord {
             name,
             final_url: None,
             path: None,
+            local: LocalFile::Normal,
             identity: None,
             validator: None,
             segments: SegmentMap::unknown(),

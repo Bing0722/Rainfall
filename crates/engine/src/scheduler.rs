@@ -7,7 +7,7 @@ use crate::{
     writer::{Position, Run, WriteError},
 };
 use TaskState::*;
-pub use rainfall_domain::{Priority, TaskRecord, TaskState};
+pub use rainfall_domain::{LocalFile, Priority, TaskRecord, TaskState};
 use rainfall_domain::{SegmentMap, TaskStateMachine};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -186,6 +186,9 @@ fn now() -> i64 {
 fn transition(t: &mut TaskRecord, to: TaskState) {
     if TaskStateMachine::can_transition(t.state, to) {
         t.state = to;
+        if to == Probing {
+            t.local = LocalFile::Normal;
+        }
     } else {
         debug_assert!(false, "invalid transition {:?} -> {to:?}", t.state);
         eprintln!("invalid transition {:?} -> {to:?}", t.state);
@@ -393,6 +396,7 @@ impl<S: TaskStore> Scheduler<S> {
                 }
                 if restart {
                     t.generation += 1;
+                    t.local = LocalFile::Normal;
                     t.path = None;
                     t.identity = None;
                     t.final_url = None;
@@ -579,26 +583,27 @@ impl<S: TaskStore> Scheduler<S> {
             }
             Fact::Drained(report) => {
                 t.segments = report.segments;
+                let copy = t.clone();
+                match task::spawn_blocking(move || target::checkpoint(&copy))
+                    .await
+                    .map_err(|_| Fault::Worker)?
+                {
+                    Ok(key) => t.identity = Some(key),
+                    Err(_) => error = Some("changed"),
+                }
                 match report.outcome {
                     Err(TransferError::Interrupted) if stopping => {}
                     Err(e) => transfer = Some(e),
-                    Ok(()) => {
-                        let copy = t.clone();
-                        if task::spawn_blocking(move || target::verify(&copy))
-                            .await
-                            .map_err(|_| Fault::Worker)?
-                            .is_err()
-                        {
-                            error = Some("changed")
-                        }
-                    }
+                    Ok(()) => {}
                 }
             }
             Fact::Transfer(e) => transfer = Some(e),
             Fact::Failed(code) => error = Some(code),
             Fact::Interrupted => {}
         }
-        if let Some(e) = transfer {
+        if let Some(e) = transfer
+            && error.is_none()
+        {
             error = Some(reason(&e));
             if !stopping && e.transient() && !requires_restart(&t) {
                 match self.budgets.entry(id).or_default().delay(
@@ -645,7 +650,31 @@ impl<S: TaskStore> Scheduler<S> {
         self.commit(t, false)
     }
 
+    fn inspect_files(&self, scans: &mut JoinSet<Vec<(i64, i64, i64, LocalFile)>>) {
+        let rows: Vec<_> = self
+            .tasks
+            .values()
+            .filter(|t| {
+                t.path.is_some() && matches!(t.state, Completed | Paused | Failed | Canceled)
+            })
+            .cloned()
+            .collect();
+        if !rows.is_empty() {
+            scans.spawn_blocking(move || {
+                rows.into_iter()
+                    .filter_map(|t| {
+                        let status = target::inspect(&t);
+                        (status != t.local).then_some((t.id, t.generation, t.sequence, status))
+                    })
+                    .collect()
+            });
+        }
+    }
+
     async fn drive(&mut self) -> Result<(), Fault> {
+        let mut scans = JoinSet::new();
+        let mut scan = time::interval(Duration::from_secs(3));
+        scan.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
         let mut tick = time::interval(Duration::from_millis(100));
         tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
         let mut saved = time::Instant::now();
@@ -675,6 +704,18 @@ impl<S: TaskStore> Scheduler<S> {
                     let flush=saved.elapsed()>=Duration::from_secs(2);
                     self.observe(flush)?;
                     if flush{saved=time::Instant::now();}
+                }
+                _=scan.tick(),if !closing && scans.is_empty()=>self.inspect_files(&mut scans),
+                Some(Ok(changes)) = scans.join_next(), if !scans.is_empty() => {
+                    for (id, generation, sequence, status) in changes {
+                        if let Some(t) = self.tasks.get_mut(&id)
+                            && (t.generation, t.sequence) == (generation, sequence)
+                        {
+                            t.local = status;
+                            t.sequence += 1;
+                            let _ = self.inbox.events.send(Event::Changed(t.clone()));
+                        }
+                    }
                 }
                 Some(cmd)=self.inbox.commands.recv(),if !closing=>self.command(cmd)?,
             }
@@ -715,7 +756,10 @@ async fn prepare(
         } else {
             target::reserve(&mut t, &disposition, &tail)
         };
-        file.map(|file| (t, file))
+        file.map(|file| {
+            target::begin_write(&mut t);
+            (t, file)
+        })
     })
     .await
     {
