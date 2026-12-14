@@ -665,6 +665,7 @@ impl Shell {
                 self.fault = Some(*error);
                 self.draft.finish(Some(*error), w, cx);
                 if !self.ready {
+                    cx.set_quit_mode(QuitMode::LastWindowClosed);
                     self.table.update(cx, |table, cx| {
                         table.delegate_mut().failed = true;
                         cx.notify()

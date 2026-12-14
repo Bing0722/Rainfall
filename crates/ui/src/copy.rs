@@ -102,7 +102,7 @@ pub fn fault(f: Fault) -> &'static str {
     match f {
         Fault::Invalid => "请检查下载链接和完整的保存目录。",
         Fault::Storage => "无法读写任务库，请检查磁盘空间和目录权限后重启。",
-        Fault::Busy => "任务库正在使用中，请关闭其他 Rainfall 窗口后重试。",
+        Fault::Busy => "任务库已被占用，请切回已打开的 Rainfall 或从系统托盘还原。",
         Fault::Migration => "任务库升级失败，原库已保留。请检查磁盘后重试。",
         Fault::Newer => "任务库版本较新，请升级 Rainfall。",
         Fault::Worker => "下载服务已停止，请重启 Rainfall。",

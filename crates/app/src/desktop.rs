@@ -120,10 +120,17 @@ impl Desktop {
             tokio::select! {
                 Some(cmd)=self.commands.recv(),if self.has_tray()=>return cmd,
                 event=self.feed.receive(),if !self.closed=>{
-                    let update=event.unwrap_or_else(||{
-                        self.closed=true;
-                        Update::Error(Fault::Worker)
-                    });
+                    let update = match event {
+                        Some(update) => update,
+                        None => {
+                            self.closed = true;
+                            // Startup errors are terminal. EOF carries no additional diagnosis.
+                            if !self.snapshot.loaded && self.snapshot.fault.is_some() {
+                                continue;
+                            }
+                            Update::Error(Fault::Worker)
+                        }
+                    };
                     if self.snapshot.apply(&update){
                         #[cfg(windows)]
                         if let Some(tray)=&mut self.tray{tray.refresh(&self.snapshot)}
@@ -351,4 +358,50 @@ pub fn fixture() -> (Controller, Feed) {
             samples: HashMap::new(),
         },
     )
+}
+
+#[tokio::test]
+async fn channel_close_preserves_startup_error_only() {
+    for error in [
+        Some(Fault::Busy),
+        Some(Fault::Migration),
+        Some(Fault::Newer),
+        Some(Fault::Storage),
+        None,
+    ] {
+        let (tx, events) = queue::unbounded_channel();
+        let mut desktop = Desktop {
+            feed: Feed {
+                events,
+                samples: HashMap::new(),
+            },
+            closed: false,
+            snapshot: Snapshot::default(),
+            commands: queue::unbounded_channel().1,
+            #[cfg(windows)]
+            tray: None,
+        };
+        if let Some(fault) = error {
+            tx.send(Event::Error(fault)).unwrap();
+            assert!(
+                matches!(desktop.next_action(std::future::pending()).await,Action::Update(Update::Error(e)) if e==fault)
+            );
+        }
+        drop(tx);
+        let action = desktop
+            .next_action(tokio::time::sleep(Duration::from_millis(10)))
+            .await;
+        if error.is_some() {
+            assert!(matches!(action, Action::Refresh));
+        } else {
+            assert!(matches!(
+                action,
+                Action::Update(Update::Error(Fault::Worker))
+            ));
+        }
+        assert!(desktop.closed);
+        assert!(
+            matches!(desktop.snapshot().as_slice(),[Update::Error(e)] if *e==error.unwrap_or(Fault::Worker))
+        );
+    }
 }
