@@ -171,7 +171,7 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                     }
                     #[cfg(feature = "desktop-test")]
                     if let Some(probe) = &mut probe
-                        && let Some(next) = probe.step(&current, cx)
+                        && let Some(next) = probe.step(&current, &desktop, cx)
                     {
                         action = next;
                         continue;

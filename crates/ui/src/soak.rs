@@ -10,6 +10,7 @@ pub(super) struct Probe {
     start: Instant,
     duration: Duration,
     closed: Option<i64>,
+    requested: bool,
     restored: Option<i64>,
     measuring: Option<Instant>,
     frames: Rc<Cell<u64>>,
@@ -21,6 +22,7 @@ impl Probe {
             start: Instant::now(),
             duration: Duration::from_secs(seconds),
             closed: None,
+            requested: false,
             restored: None,
             measuring: None,
             frames: Rc::default(),
@@ -30,13 +32,23 @@ impl Probe {
     pub fn step(
         &mut self,
         current: &Option<(AnyWindowHandle, Entity<Shell>)>,
+        desktop: &rainfall_app::desktop::Desktop,
         cx: &mut AsyncApp,
     ) -> Option<Action> {
         if self.closed.is_some()
             && current.is_none()
             && self.start.elapsed() >= Duration::from_secs(2)
         {
-            return Some(Action::Show);
+            assert!(
+                self.start.elapsed() < Duration::from_secs(12),
+                "restore timed out"
+            );
+            if !self.requested {
+                self.requested = true;
+                desktop.simulate_restore_menu();
+                println!("restore menu event sent");
+            }
+            return None;
         }
         let (window, shell) = current.as_ref()?;
         if self.start.elapsed() < Duration::from_secs(1) {
@@ -62,14 +74,14 @@ impl Probe {
                 let bytes = list.row(0).unwrap().downloaded();
                 if let Some(previous) = self.closed {
                     if self.restored.is_none() {
+                        assert!(self.requested, "unexpected window restore");
                         assert!(bytes > previous, "missing background progress");
                         self.restored = Some(bytes);
                         println!(
                             "restore rows={} before={previous} after={bytes}",
                             list.count()
                         );
-                    }
-                    if self.start.elapsed() >= Duration::from_secs(4) {
+                    } else if self.start.elapsed() >= Duration::from_secs(4) {
                         assert!(Some(bytes) > self.restored, "missing incremental update");
                         self.measuring = Some(Instant::now());
                         frame(w, table.downgrade(), self.frames.clone());

@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.6.16] - 2026-12-14
+
+- test(ui): 经托盘菜单回调验证窗口恢复后的进度
+
+变更文件：新增 0、修改 8、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/desktop.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/soak.rs`
+- 修改 `"docs/06-\345\267\245\347\250\213\344\270\216\344\272\244\344\273\230.md"`
+
 ## [0.6.15] - 2026-12-14
 
 - test(app): 增加四逻辑处理器桌面下载 CPU 对照

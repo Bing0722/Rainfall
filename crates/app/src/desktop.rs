@@ -92,6 +92,13 @@ impl Desktop {
             false
         }
     }
+    #[cfg(feature = "desktop-test")]
+    pub fn simulate_restore_menu(&self) {
+        #[cfg(windows)]
+        (self.tray.as_ref().expect("tray unavailable").restore)();
+        #[cfg(not(windows))]
+        panic!("requires Windows tray");
+    }
     pub fn snapshot(&self) -> Vec<Update> {
         self.snapshot.snapshot()
     }
@@ -152,6 +159,8 @@ mod native {
         Icon::from_rgba(pixels, 32, 32).ok()
     }
     pub(super) struct Tray {
+        #[cfg(feature = "desktop-test")]
+        pub(super) restore: Box<dyn Fn()>,
         icon: TrayIcon,
         color: [u8; 3],
         last: Instant,
@@ -176,14 +185,17 @@ mod native {
                 .ok()?;
             let (show, exit) = (show.id().clone(), exit.id().clone());
             let click = tx.clone();
-            MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
+            #[cfg(feature = "desktop-test")]
+            let restore_id = show.clone();
+            let handler = std::sync::Arc::new(move |event: MenuEvent| {
                 if event.id == show {
                     let _ = tx.send(Action::Show);
                 }
                 if event.id == exit {
                     let _ = tx.send(Action::Exit);
                 }
-            })));
+            });
+            MenuEvent::set_event_handler(Some(handler.clone()));
             TrayIconEvent::set_event_handler(Some(move |event| {
                 if matches!(
                     event,
@@ -197,6 +209,12 @@ mod native {
                 }
             }));
             Some(Self {
+                #[cfg(feature = "desktop-test")]
+                restore: Box::new(move || {
+                    handler(MenuEvent {
+                        id: restore_id.clone(),
+                    })
+                }),
                 icon,
                 color,
                 last: Instant::now(),
