@@ -378,6 +378,16 @@ impl Shell {
                                             .child(row.name().to_owned()),
                                     )
                                     .child(t::state(row.state()))
+                                    .when(row.can_retry_now(), |v| {
+                                        v.child(
+                                            Button::new("retry-now")
+                                                .outline()
+                                                .label(t::RETRY_NOW)
+                                                .on_click(|_, w, cx| {
+                                                    w.dispatch_action(Box::new(RetryNow), cx)
+                                                }),
+                                        )
+                                    })
                                     .when(row.can_open(), |v| {
                                         v.child(
                                             Button::new("open-file")

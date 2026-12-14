@@ -17,7 +17,7 @@ pub fn no_samples(range: usize) -> String {
     format!("最近 {} 没有下载数据", RANGES[range])
 }
 pub const SHORTCUTS: &str = "快捷键";
-pub const KEYS: [(&str, &str); 14] = [
+pub const KEYS: [(&str, &str); 15] = [
     ("切换页面", "Ctrl+1 / 2 / 3"),
     ("上一页 / 下一页", "Ctrl+Shift+Tab / Ctrl+Tab"),
     (NEW, "Ctrl+N"),
@@ -30,6 +30,7 @@ pub const KEYS: [(&str, &str); 14] = [
     ("复制链接", "Ctrl+C"),
     (OPEN_FILE, "Enter"),
     (REVEAL, "Ctrl+Enter"),
+    (RETRY_NOW, "Ctrl+R"),
     (REMOVE, "Del"),
     (EXIT, "Ctrl+Q"),
 ];
@@ -148,3 +149,4 @@ pub fn remove_title(name: &str) -> String {
 }
 pub const OPEN_FILE: &str = "打开文件";
 pub const REVEAL: &str = "打开所在文件夹";
+pub const RETRY_NOW: &str = "立即重试";

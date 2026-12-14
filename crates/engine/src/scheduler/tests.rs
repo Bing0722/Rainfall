@@ -346,3 +346,65 @@ async fn simultaneous_pause_and_remove_drains_without_reusing_id() {
     job.await.unwrap();
     server.join().unwrap();
 }
+
+#[tokio::test]
+async fn retry_now_requeues_without_resetting_budget() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/retry", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for _ in 0..4 {
+            let (mut socket, _) = listener.accept().unwrap();
+            let _ = BufReader::new(&socket)
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|s| !s.is_empty())
+                .count();
+            write!(
+                socket,
+                "HTTP/1.1 503 Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+            )
+            .unwrap();
+        }
+    });
+    let (handle, inbox, mut events) = channels();
+    let job = tokio::spawn(inbox.run(Ok(Store::default())));
+    handle.set_retries(1).unwrap();
+    handle
+        .create(Spec {
+            url,
+            immediate: true,
+            ..spec()
+        })
+        .unwrap();
+    let mut waited = false;
+    loop {
+        let budget = if waited {
+            Duration::from_millis(700)
+        } else {
+            Duration::from_secs(5)
+        };
+        if let Event::Changed(t) = time::timeout(budget, events.recv()).await.unwrap().unwrap() {
+            match t.state {
+                WaitingRetry => {
+                    assert!(!waited);
+                    waited = true;
+                    handle.resume(t.id, false).unwrap();
+                }
+                Queued => {
+                    assert!(waited);
+                    assert_eq!(t.retries, 1);
+                }
+                Failed => {
+                    assert!(waited);
+                    assert_eq!(t.error.as_deref(), Some("exhausted"));
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    handle.shutdown();
+    job.await.unwrap();
+    server.join().unwrap();
+}

@@ -32,6 +32,7 @@ gpui_kit::actions!(
         CopyAddress,
         OpenFile,
         RevealFile,
+        RetryNow,
         RemoveRecord,
         QuitApplication,
         NewDownload,
@@ -71,6 +72,7 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>) {
                 KeyBinding::new("f5", ResumeVisible, Some("Rainfall")),
                 KeyBinding::new("enter", OpenFile, Some("DataTable")),
                 KeyBinding::new("ctrl-enter", RevealFile, Some("DataTable")),
+                KeyBinding::new("ctrl-r", RetryNow, Some("DataTable")),
                 KeyBinding::new("delete", RemoveRecord, Some("DataTable")),
                 KeyBinding::new("ctrl-c", CopyAddress, Some("DataTable")),
                 KeyBinding::new("ctrl-q", QuitApplication, None),
@@ -284,6 +286,12 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &RevealFile, _, cx| {
                 if let Some(row) = this.selected(cx) {
                     downloads::open(&row, true, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &RetryNow, _, cx| {
+                if let Some(row) = this.selected(cx).filter(Row::can_retry_now) {
+                    this.fault = this.controller.resume(row.id(), false).err();
+                    cx.notify();
                 }
             }))
             .on_action(cx.listener(|this, _: &RemoveRecord, w, cx| this.remove_record(w, cx)))

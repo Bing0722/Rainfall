@@ -167,6 +167,9 @@ impl Row {
     pub fn can_open(&self) -> bool {
         self.state() == Completed && self.target().is_some()
     }
+    pub fn can_retry_now(&self) -> bool {
+        self.state() == WaitingRetry
+    }
     pub fn can_remove(&self) -> bool {
         self.state() != Pausing
     }
@@ -262,6 +265,7 @@ fn command_availability_ignores_pausing() {
             row.can_pause(),
             matches!(state, Queued | Probing | Downloading | WaitingRetry)
         );
+        assert_eq!(row.can_retry_now(), state == WaitingRetry);
         assert!(!row.can_open());
         assert_eq!(row.can_remove(), state != Pausing);
         assert_eq!(row.can_resume(), matches!(state, Paused | Failed));

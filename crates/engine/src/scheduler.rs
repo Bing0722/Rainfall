@@ -363,6 +363,14 @@ impl<S: TaskStore> Scheduler<S> {
                 let Some(mut t) = self.tasks.get(&id).cloned() else {
                     return Ok(());
                 };
+                if t.state == WaitingRetry && !restart {
+                    if let Some(b) = self.budgets.get_mut(&id) {
+                        b.due = None
+                    }
+                    t.error = None;
+                    transition(&mut t, Queued);
+                    return self.commit(t, false);
+                }
                 if !matches!(t.state, Paused | Failed) {
                     return Ok(());
                 }
