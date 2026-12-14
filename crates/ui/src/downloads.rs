@@ -215,17 +215,73 @@ fn new_button(id: &'static str) -> Button {
         .on_click(|_, w, cx| w.dispatch_action(Box::new(NewDownload), cx))
 }
 
-fn metrics(summary: (usize, usize, i64), cx: &App) -> [(Glyph, &'static str, String); 4] {
-    [
-        (Glyph::ArrowDownToLine, t::ACTIVE, summary.0.to_string()),
-        (Glyph::ListOrdered, t::QUEUED, summary.1.to_string()),
-        (Glyph::Activity, t::SPEED, list::rate(summary.2)),
+fn overview(summary: (usize, usize, i64), cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let series = cx.global::<traffic::History>().recent();
+    let metrics = [
+        (theme.cyan, t::ACTIVE, summary.0.to_string()),
+        (theme.yellow, t::QUEUED, summary.1.to_string()),
+        (theme.chart_2, t::SPEED, list::rate(summary.2)),
         (
-            Glyph::Gauge,
+            theme.green,
             t::LIMIT,
             cx.global::<pages::Limits>().rate().into(),
         ),
-    ]
+    ];
+    h_flex()
+        .mx_4()
+        .my_2()
+        .flex_none()
+        .items_stretch()
+        .border_1()
+        .border_color(theme.border)
+        .rounded_lg()
+        .bg(theme.group_box)
+        .children(metrics.map(|(color, label, value)| {
+            let speed = label == t::SPEED;
+            let plot = speed && series.has_data();
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .when(speed, |v| v.flex_grow(2.))
+                .when(label != t::ACTIVE, |v| {
+                    v.border_l_1().border_color(theme.border)
+                })
+                .gap_1()
+                .px_4()
+                .py_2()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .text_color(theme.muted_foreground)
+                        .text_xs()
+                        .child(div().size_1p5().flex_none().rounded_full().bg(color))
+                        .child(label)
+                        .when(plot, |v| v.child(div().flex_1()).child(t::RECENT)),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .h_8()
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_2xl()
+                                .when(speed, |v| v.min_w(rems(9.)))
+                                .child(value),
+                        )
+                        .when(plot, |v| {
+                            v.child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .overflow_hidden()
+                                    .child(series.graph(true, cx)),
+                            )
+                        }),
+                )
+        }))
 }
 
 impl Shell {
@@ -309,64 +365,7 @@ impl Shell {
                     .is_some_and(|r| r.state() == TaskState::Downloading && !r.resumable()),
                 |v| v.child(div().px_4().text_color(muted).child(t::NON_RESUMABLE)),
             )
-            .when(show, |view| {
-                view.child(
-                    h_flex()
-                        .px_4()
-                        .py_2()
-                        .gap_2()
-                        .children(metrics(summary, cx).map(|(icon, label, value)| {
-                            let speed = label == t::SPEED;
-                            let series = cx.global::<traffic::History>().recent();
-                            v_flex()
-                                .flex_1()
-                                .when(speed, |v| v.flex_grow(2.))
-                                .gap_1()
-                                .px_4()
-                                .py_2()
-                                .border_1()
-                                .border_color(border)
-                                .rounded_md()
-                                .bg(cx.theme().group_box)
-                                .child(
-                                    h_flex()
-                                        .gap_2()
-                                        .text_color(muted)
-                                        .text_xs()
-                                        .child(Icon::new(icon).small())
-                                        .child(label)
-                                        .when(speed && series.has_data(), |v| {
-                                            v.child(div().flex_1()).child(t::RECENT)
-                                        }),
-                                )
-                                .child(
-                                    h_flex()
-                                        .gap_2()
-                                        .h_8()
-                                        .child(
-                                            div()
-                                                .text_xl()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .when(speed, |v| {
-                                                    v.w_32()
-                                                        .flex_none()
-                                                        .text_color(cx.theme().chart_2)
-                                                })
-                                                .child(value),
-                                        )
-                                        .when(speed && series.has_data(), |v| {
-                                            v.child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .h_full()
-                                                    .child(series.graph(true, cx)),
-                                            )
-                                        }),
-                                )
-                        })),
-                )
-            })
+            .when(show, |view| view.child(overview(summary, cx)))
             .child(
                 h_flex()
                     .flex_1()
