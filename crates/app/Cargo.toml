@@ -13,6 +13,8 @@ directories.workspace = true
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+semver.workspace = true
+reqwest.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 tray-icon.workspace = true

@@ -42,6 +42,18 @@ impl Pages {
     }
 }
 
+pub(super) fn release_link(status: Release) -> Option<component::link::Link> {
+    if let Release::Available { url, version } = status {
+        Some(
+            component::link::Link::new("release-link")
+                .href(url)
+                .child(t::available(&version)),
+        )
+    } else {
+        None
+    }
+}
+
 impl Shell {
     pub(super) fn navigate(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.pages.current = index;
@@ -178,6 +190,7 @@ impl Shell {
                             (0, "appearance", Glyph::SunMoon, t::APPEARANCE),
                             (1, "transfer", Glyph::Gauge, t::DOWNLOADS),
                             (2, "keys", Glyph::Keyboard, t::SHORTCUTS),
+                            (3, "updates", Glyph::RotateCw, t::UPDATES),
                         ]
                         .map(|(keys, id, icon, label)| {
                             Button::new(id)
@@ -202,10 +215,9 @@ impl Shell {
                     .p_6()
                     .gap_2()
                     .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child([t::APPEARANCE, t::DOWNLOADS, t::SHORTCUTS][section]),
+                        div().text_lg().font_weight(FontWeight::MEDIUM).child(
+                            [t::APPEARANCE, t::DOWNLOADS, t::SHORTCUTS, t::UPDATES][section],
+                        ),
                     )
                     .when(section == 1, |view| {
                         view.child(div().text_color(muted).text_sm().mb_3().child(scope))
@@ -274,6 +286,82 @@ impl Shell {
                                     )
                                 },
                             ))
+                    })
+                    .when(section == 3, |view| {
+                        let p = self.controller.preferences();
+                        let address = self.repository.read(cx).value();
+                        let changed = address.trim() != p.repository;
+                        let status = self.controller.release();
+                        let invalid =
+                            !address.trim().is_empty() && !rainfall_app::valid_repository(&address);
+                        let message = if invalid {
+                            t::INVALID_REPO
+                        } else if changed {
+                            ""
+                        } else {
+                            match &status {
+                                Release::Checking => t::CHECKING,
+                                Release::Current => t::CURRENT,
+                                Release::Failed => t::CHECK_FAILED,
+                                Release::Unavailable => t::MISSING_RELEASE,
+                                Release::Invalid => t::INVALID_REPO,
+                                _ => "",
+                            }
+                        };
+                        view.child(
+                            div()
+                                .text_color(muted)
+                                .text_sm()
+                                .mb_3()
+                                .child(t::RELEASE_HINT),
+                        )
+                        .child(t::REPOSITORY)
+                        .child(Input::new(&self.repository))
+                        .child(
+                            h_flex()
+                                .gap_3()
+                                .child(
+                                    Button::new("check-release")
+                                        .label(if changed && address.trim().is_empty() {
+                                            t::CLEAR_REPO
+                                        } else if changed {
+                                            t::SAVE_CHECK
+                                        } else {
+                                            t::CHECK_NOW
+                                        })
+                                        .disabled(
+                                            invalid
+                                                || (!changed
+                                                    && (address.trim().is_empty()
+                                                        || status == Release::Checking)),
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.controller
+                                                .check_updates(&this.repository.read(cx).value());
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(if invalid { cx.theme().danger } else { muted })
+                                        .child(message),
+                                ),
+                        )
+                        .child(
+                            row(t::AUTO_CHECK).child(
+                                TabBar::new("automatic")
+                                    .segmented()
+                                    .small()
+                                    .children(t::AUTO_OPTIONS)
+                                    .selected_index(usize::from(p.automatic))
+                                    .on_click(cx.listener(|this, i: &usize, _, cx| {
+                                        this.controller.configure(|p| p.automatic = *i == 1);
+                                        cx.notify();
+                                    })),
+                            ),
+                        )
+                        .when(self.controller.settings_failed(), |v| v.child(t::UNSAVED))
                     })
                     .when(section == 2, |view| {
                         view.children(t::KEYS.map(|(label, keys)| {

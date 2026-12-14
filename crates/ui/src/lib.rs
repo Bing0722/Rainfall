@@ -6,7 +6,7 @@ mod list;
 mod pages;
 mod traffic;
 pub use list::TaskList;
-use rainfall_app::{Controller, Fault, Feed, Row, TaskState, Update};
+use rainfall_app::{Controller, Fault, Feed, Release, Row, TaskState, Update};
 
 use copy as t;
 use gpui_kit::{
@@ -112,6 +112,7 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                 let mut probe = _seconds.map(soak::Probe::new);
                 let mut action = Action::Show;
                 let mut failed = controller.settings_failed();
+                let mut release = controller.release();
                 let mut last_sample = std::time::Instant::now();
                 loop {
                     #[cfg(feature = "desktop-test")]
@@ -185,7 +186,9 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                     if elapsed >= traffic::PERIOD {
                         last_sample = now;
                         cx.update(|cx| {
-                            let changed = failed != controller.settings_failed();
+                            let status = controller.release();
+                            let changed = failed != controller.settings_failed() || status != release;
+                            release = status;
                             failed = controller.settings_failed();
                             if (cx.global_mut::<traffic::History>().sample(now, elapsed, desktop.written_bytes()) || changed)
                                 && let Some((_, shell)) = &current
@@ -208,6 +211,7 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
 
 struct Shell {
     focus: FocusHandle,
+    repository: Entity<InputState>,
     search: Entity<InputState>,
     table: Entity<TableState<downloads::Downloads>>,
     draft: draft::Draft,
@@ -219,6 +223,13 @@ struct Shell {
 
 impl Shell {
     fn new(window: &mut Window, cx: &mut Context<Self>, controller: Controller) -> Self {
+        let repository = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("https://github.com/owner/repo")
+                .default_value(controller.preferences().repository)
+        });
+        cx.subscribe(&repository, |_, _, _: &InputEvent, cx| cx.notify())
+            .detach();
         let pages = pages::Pages::restored(&controller.preferences());
         pages.sync_theme(window, cx);
         let focus = cx.focus_handle();
@@ -264,6 +275,7 @@ impl Shell {
             .detach();
         Self {
             focus,
+            repository,
             search,
             table,
             draft: draft::Draft::new(window, cx, controller.clone()),
@@ -414,6 +426,10 @@ impl Render for Shell {
                     .text_xs()
                     .text_color(muted)
                     .child(concat!("v", env!("CARGO_PKG_VERSION")))
+                    .when_some(
+                        pages::release_link(self.controller.release()),
+                        |bar, link| bar.child(link),
+                    )
                     .child(t::active_count(metrics.0))
                     .child(t::total_speed(metrics.2))
                     .when_some(self.fault, |view, e| {

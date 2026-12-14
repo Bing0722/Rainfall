@@ -1,10 +1,12 @@
 //! The runtime and SQLite owner live off the window thread.
 pub mod desktop;
+mod releases;
 mod settings;
 use TaskState::*;
 use directories::{BaseDirs, UserDirs};
 use rainfall_engine::scheduler::{self, Event, Handle, Spec, TaskRecord, TaskStore};
 pub use rainfall_engine::scheduler::{Fault, TaskState};
+pub use releases::{Release, valid_repository};
 pub use settings::{Preferences, RATES};
 use std::{
     collections::HashMap,
@@ -17,6 +19,7 @@ use std::{
 pub struct Controller {
     handle: Handle,
     settings: settings::Settings,
+    releases: releases::Releases,
     downloads: String,
 }
 impl Controller {
@@ -98,6 +101,10 @@ pub fn start_in<S: TaskStore>(
 ) -> (Session, Controller, Feed) {
     let (settings, writer) = settings::Settings::open(directory);
     let p = settings.snapshot();
+    let (releases, worker) = releases::Releases::channel();
+    if p.automatic && !p.repository.is_empty() {
+        releases.check(p.repository.clone());
+    }
     let (handle, inbox, events) = scheduler::channels();
     let (done, finished) = mpsc::channel();
     let downloads = UserDirs::new()
@@ -105,6 +112,7 @@ pub fn start_in<S: TaskStore>(
         .unwrap_or_default();
     std::thread::spawn(move || {
         if let Ok(runtime) = tokio::runtime::Runtime::new() {
+            runtime.spawn(worker);
             runtime.block_on(inbox.run_configured(
                 factory(),
                 p.connections,
@@ -125,6 +133,7 @@ pub fn start_in<S: TaskStore>(
         },
         Controller {
             handle,
+            releases,
             downloads,
             settings,
         },

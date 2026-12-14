@@ -6,6 +6,30 @@
 
 ## [Unreleased]
 
+## [0.6.28] - 2026-12-14
+
+- feat(app): 启动时检查 GitHub 正式发布版本
+
+变更文件：新增 1、修改 16、删除 0
+
+- 新增 `crates/app/src/releases.rs`
+- 修改 `AGENTS.md`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/Cargo.toml`
+- 修改 `crates/app/src/desktop.rs`
+- 修改 `crates/app/src/lib.rs`
+- 修改 `crates/app/src/settings.rs`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/pages.rs`
+- 修改 `"docs/01-\346\212\200\346\234\257\346\240\210.md"`
+- 修改 `"docs/02-\346\200\273\344\275\223\346\236\266\346\236\204.md"`
+- 修改 `"docs/05-\347\225\214\351\235\242\350\256\276\350\256\241.md"`
+- 修改 `"docs/07-\350\256\276\350\256\241\345\206\263\347\255\226.md"`
+
 ## [0.6.27] - 2026-12-14
 
 - feat(ui): 支持选择默认下载目录

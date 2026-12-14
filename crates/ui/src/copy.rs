@@ -182,3 +182,20 @@ pub const UNSAVED: &str = "设置无法保存，请检查 settings.json 的版�
 pub const DEFAULT_LOCATION: &str = "默认下载目录";
 pub const BROWSE: &str = "选择文件夹…";
 pub const SYSTEM_DIR: &str = "恢复默认";
+
+pub const UPDATES: &str = "更新";
+pub const REPOSITORY: &str = "GitHub 仓库地址";
+pub const RELEASE_HINT: &str = "仅检查公开仓库的正式版，不会自动安装。清空地址并保存可停止检查。";
+pub const AUTO_CHECK: &str = "启动时自动检查";
+pub const AUTO_OPTIONS: [&str; 2] = ["关闭", "开启"];
+pub const SAVE_CHECK: &str = "保存并检查";
+pub const CHECK_NOW: &str = "检查更新";
+pub const CLEAR_REPO: &str = "清除地址";
+pub const INVALID_REPO: &str = "请输入完整地址，例如 https://github.com/owner/repo";
+pub const CHECKING: &str = "正在检查更新…";
+pub const CURRENT: &str = "已是最新版本";
+pub const MISSING_RELEASE: &str = "找不到公开仓库或正式版，请核对仓库地址。";
+pub const CHECK_FAILED: &str = "无法检查更新，请检查网络和发布标签后重试。";
+pub fn available(version: &str) -> String {
+    format!("发现新版 v{version}，查看发布页")
+}
