@@ -1,17 +1,21 @@
 $ErrorActionPreference = 'Stop'
-$root = Join-Path (Split-Path $PSScriptRoot) ('.tmp/release-test-' + [guid]::NewGuid().ToString('N'))
+$parent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+$name = 'rainfall-release-test-' + [guid]::NewGuid().ToString('N')
+$root = Join-Path $parent $name
 New-Item -ItemType Directory -Path $root | Out-Null
-Copy-Item $PSScriptRoot (Join-Path $root 'scripts') -Recurse
-Set-Content (Join-Path $root 'VERSION') '0.1.0'
-Set-Content (Join-Path $root 'CHANGELOG.md') "# Changes`n`n## [Unreleased]"
-Set-Content (Join-Path $root 'Cargo.toml') "[workspace]`n[package]`nname = `"rainfall`"`nversion = `"0.1.0`"`nedition = `"2024`""
-New-Item -ItemType Directory -Path (Join-Path $root 'src') | Out-Null
-Set-Content (Join-Path $root 'src/main.rs') 'fn main() {}'
-function Check-Exit([int]$Expected, [string]$Label) {
-  if (($Expected -eq 0) -ne ($LASTEXITCODE -eq 0)) { throw $Label }
-}
-Push-Location -LiteralPath $root
+$entered = $false
 try {
+  Copy-Item $PSScriptRoot (Join-Path $root 'scripts') -Recurse
+  Set-Content (Join-Path $root 'VERSION') '0.1.0'
+  Set-Content (Join-Path $root 'CHANGELOG.md') "# Changes`n`n## [Unreleased]"
+  Set-Content (Join-Path $root 'Cargo.toml') "[workspace]`n[package]`nname = `"rainfall`"`nversion = `"0.1.0`"`nedition = `"2024`""
+  New-Item -ItemType Directory -Path (Join-Path $root 'src') | Out-Null
+  Set-Content (Join-Path $root 'src/main.rs') 'fn main() {}'
+  function Check-Exit([int]$Expected, [string]$Label) {
+    if (($Expected -eq 0) -ne ($LASTEXITCODE -eq 0)) { throw $Label }
+  }
+  Push-Location -LiteralPath $root
+  $entered = $true
   git init -q
   git config user.name Test
   git config user.email test@example.invalid
@@ -58,5 +62,11 @@ try {
   Check-Exit 0 'consistent version'
   Write-Host 'PASS: version tiers, release, lock refresh, index isolation, staged version validation'
 } finally {
-  Pop-Location
+  if ($entered) { Pop-Location }
+  $item = Get-Item -LiteralPath $root -Force
+  if ($item.FullName -ne (Join-Path $parent $name) -or $item.LinkType -or
+      (Get-ChildItem -LiteralPath $root -Force -Recurse -Attributes ReparsePoint)) {
+    throw "Unexpected release fixture path: $root"
+  }
+  Remove-Item -LiteralPath $item.FullName -Recurse -Force
 }
