@@ -46,6 +46,26 @@ fn validator(headers: &HeaderMap) -> Option<&str> {
     (age.as_secs() >= 60).then_some(modified)
 }
 
+pub(super) fn object_url(url: &Url, headers: &HeaderMap) -> Url {
+    let mut identity = url.clone();
+    if url.scheme() == "https"
+        && url
+            .host_str()
+            .is_some_and(|host| host.ends_with(".cdn.hf.co"))
+        && let Some(mut parts) = url.path_segments()
+        && let (Some(bridge), Some(repo), Some(object), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        && bridge.starts_with("xet-bridge-")
+        && !repo.is_empty()
+        && object.len() == 64
+        && object.bytes().all(|b| b.is_ascii_hexdigit())
+        && validator(headers).is_some_and(|tag| tag == format!("\"{object}\""))
+    {
+        identity.set_query(None);
+    }
+    identity
+}
+
 fn range_total(response: &Response, start: i64, end: i64) -> Option<i64> {
     if response.status() != StatusCode::PARTIAL_CONTENT {
         return None;
@@ -88,7 +108,7 @@ impl HttpClient {
         Ok(range_total(&response, 0, 0)
             .zip(validator(response.headers()))
             .map(|(total, token)| Proof {
-                url: response.url().clone(),
+                url: object_url(response.url(), response.headers()),
                 total,
                 token: token.to_owned(),
                 headers: response.headers().clone(),
@@ -154,6 +174,7 @@ impl HttpClient {
             result => result?,
         };
         Ok(FullResponse {
+            final_url: Box::new(url),
             response,
             limiter: self.2.clone(),
             total: Some(n),
@@ -180,7 +201,7 @@ impl HttpClient {
             StatusCode::PARTIAL_CONTENT => {}
             status => return Err(TransferError::Status(status)),
         }
-        if response.url() != url
+        if &object_url(response.url(), response.headers()) != url
             || range_total(&response, start, end - 1) != Some(n)
             || validator(response.headers()) != Some(token)
         {
@@ -193,6 +214,28 @@ impl HttpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_content_addressed_xet_objects_ignore_temporary_queries() {
+        let key = "a".repeat(64);
+        let mut headers = HeaderMap::new();
+        headers.insert(ETAG, format!("\"{key}\"").parse().unwrap());
+        let url = Url::parse(&format!(
+            "https://us.aws.cdn.hf.co/xet-bridge-us/repo/{key}?Signature=first"
+        ))
+        .unwrap();
+        let mut renewed = url.clone();
+        renewed.set_query(Some("Signature=second"));
+        assert_eq!(object_url(&url, &headers), object_url(&renewed, &headers));
+        assert!(object_url(&url, &headers).query().is_none());
+        renewed.set_host(Some("other.cdn.hf.co")).unwrap();
+        assert_ne!(object_url(&url, &headers), object_url(&renewed, &headers));
+        renewed.set_host(Some("notcdn.hf.co")).unwrap();
+        assert_eq!(object_url(&renewed, &headers), renewed);
+        for tag in [format!("W/\"{key}\""), "\"different\"".into()] {
+            headers.insert(ETAG, tag.parse().unwrap());
+            assert_eq!(object_url(&url, &headers), url);
+        }
+    }
     #[test]
     fn weak_etag_blocks_date_fallback() {
         let mut h = HeaderMap::new();

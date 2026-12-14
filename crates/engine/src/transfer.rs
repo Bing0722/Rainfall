@@ -249,6 +249,7 @@ impl HttpClient {
 
 /// Headers have been checked before the caller reserves a new target.
 pub struct FullResponse {
+    final_url: Box<Url>,
     response: Response,
     limiter: Limiter,
     total: Option<i64>,
@@ -279,6 +280,7 @@ impl FullResponse {
             return Err(TransferError::InvalidResponse);
         }
         Ok(Self {
+            final_url: Box::new(range::object_url(response.url(), headers)),
             response,
             limiter,
             total,
@@ -292,7 +294,7 @@ impl FullResponse {
     }
 
     pub fn final_url(&self) -> &Url {
-        self.response.url()
+        &self.final_url
     }
     pub fn total(&self) -> Option<i64> {
         self.total

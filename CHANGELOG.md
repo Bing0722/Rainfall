@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.6.19] - 2026-12-14
+
+- fix(engine): 按强验证器识别 Hugging Face 临时签名指向的同一对象
+
+变更文件：新增 0、修改 8、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/engine/src/transfer.rs`
+- 修改 `crates/engine/src/transfer/range.rs`
+- 修改 `"docs/04-\344\270\213\350\275\275\345\274\225\346\223\216.md"`
+- 修改 `"docs/07-\350\256\276\350\256\241\345\206\263\347\255\226.md"`
+
 ## [0.6.18] - 2026-12-14
 
 - fix(engine): 发送产品标识以兼容清华镜像站范围请求
