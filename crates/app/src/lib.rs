@@ -1,5 +1,7 @@
 //! The runtime and SQLite owner live off the window thread.
 pub mod desktop;
+#[cfg(windows)]
+pub mod instance;
 mod releases;
 mod settings;
 use TaskState::*;
@@ -138,6 +140,7 @@ pub fn start_in<S: TaskStore>(
             settings,
         },
         Feed {
+            activation: Default::default(),
             events,
             samples: HashMap::new(),
         },
@@ -234,6 +237,7 @@ pub enum Update {
 }
 
 pub struct Feed {
+    activation: std::sync::Arc<tokio::sync::Notify>,
     events: tokio::sync::mpsc::UnboundedReceiver<Event>,
     samples: HashMap<i64, (i64, i64, Instant)>,
 }

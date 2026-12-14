@@ -10,7 +10,7 @@ workspace = true
 [dependencies]
 rainfall_engine.workspace = true
 directories.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
 serde.workspace = true
 serde_json.workspace = true
 semver.workspace = true
@@ -18,6 +18,7 @@ reqwest.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 tray-icon.workspace = true
+sha2.workspace = true
 
 [features]
 desktop-test = []

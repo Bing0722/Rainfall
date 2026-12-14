@@ -116,8 +116,10 @@ impl Desktop {
     }
     pub async fn next_action(&mut self, timer: impl std::future::Future<Output = ()>) -> Action {
         tokio::pin!(timer);
+        let activation = self.feed.activation.clone();
         loop {
             tokio::select! {
+                _ = activation.notified() => return Action::Show,
                 Some(cmd)=self.commands.recv(),if self.has_tray()=>return cmd,
                 event=self.feed.receive(),if !self.closed=>{
                     let update = match event {
@@ -354,6 +356,7 @@ pub fn fixture() -> (Controller, Feed) {
             settings: crate::settings::Settings::open(None).0,
         },
         Feed {
+            activation: Default::default(),
             events,
             samples: HashMap::new(),
         },
@@ -372,6 +375,7 @@ async fn channel_close_preserves_startup_error_only() {
         let (tx, events) = queue::unbounded_channel();
         let mut desktop = Desktop {
             feed: Feed {
+                activation: Default::default(),
                 events,
                 samples: HashMap::new(),
             },
