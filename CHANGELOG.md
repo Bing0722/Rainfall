@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [0.6.23] - 2026-12-14
+
+- feat(ui): 绘制实际下载速度的实时面积图
+
+变更文件：新增 1、修改 10、删除 0
+
+- 新增 `crates/ui/src/traffic.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/desktop.rs`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/pages.rs`
+- 修改 `"docs/05-\347\225\214\351\235\242\350\256\276\350\256\241.md"`
+
 ## [0.6.22] - 2026-12-14
 
 - feat(ui): 将下载命令与图文导航收进同一行

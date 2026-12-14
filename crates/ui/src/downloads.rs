@@ -126,7 +126,7 @@ impl TableDelegate for Downloads {
                                 .color(if row.error().is_some() {
                                     cx.theme().danger
                                 } else {
-                                    cx.theme().link
+                                    cx.theme().chart_2
                                 })
                                 .value(percent.unwrap_or_default() as f32),
                         ),
@@ -156,7 +156,7 @@ impl TableDelegate for Downloads {
                 h_flex()
                     .gap_1()
                     .when(row.state() == Downloading, |v| {
-                        v.text_color(cx.theme().link)
+                        v.text_color(cx.theme().chart_2)
                     })
                     .when(row.error().is_some(), |v| v.text_color(cx.theme().danger))
                     .child(Icon::new(icon).small())
@@ -316,8 +316,11 @@ impl Shell {
                         .py_2()
                         .gap_2()
                         .children(metrics(summary, cx).map(|(icon, label, value)| {
+                            let speed = label == t::SPEED;
+                            let series = cx.global::<traffic::History>().recent();
                             v_flex()
                                 .flex_1()
+                                .when(speed, |v| v.flex_grow(2.))
                                 .gap_1()
                                 .px_4()
                                 .py_2()
@@ -331,13 +334,35 @@ impl Shell {
                                         .text_color(muted)
                                         .text_xs()
                                         .child(Icon::new(icon).small())
-                                        .child(label),
+                                        .child(label)
+                                        .when(speed && series.has_data(), |v| {
+                                            v.child(div().flex_1()).child(t::RECENT)
+                                        }),
                                 )
                                 .child(
-                                    div()
-                                        .text_xl()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(value),
+                                    h_flex()
+                                        .gap_2()
+                                        .h_8()
+                                        .child(
+                                            div()
+                                                .text_xl()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .when(speed, |v| {
+                                                    v.w_32()
+                                                        .flex_none()
+                                                        .text_color(cx.theme().chart_2)
+                                                })
+                                                .child(value),
+                                        )
+                                        .when(speed && series.has_data(), |v| {
+                                            v.child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .h_full()
+                                                    .child(series.graph(true, cx)),
+                                            )
+                                        }),
                                 )
                         })),
                 )

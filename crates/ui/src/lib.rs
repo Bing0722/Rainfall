@@ -4,6 +4,7 @@ mod downloads;
 mod draft;
 mod list;
 mod pages;
+mod traffic;
 pub use list::TaskList;
 use rainfall_app::{Controller, Fault, Feed, Row, TaskState, Update};
 
@@ -100,6 +101,7 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                 [t::APP, t::RESTORE, t::EXIT],
                 [rgb.r, rgb.g, rgb.b].map(|c| (c * 255.).round() as u8),
             );
+            cx.set_global(traffic::History::default());
             cx.set_global(pages::Limits::new(desktop.has_tray()));
             if desktop.has_tray() {
                 cx.set_quit_mode(QuitMode::Explicit)
@@ -109,6 +111,7 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                 #[cfg(feature = "desktop-test")]
                 let mut probe = _seconds.map(soak::Probe::new);
                 let mut action = Action::Show;
+                let mut last_sample = std::time::Instant::now();
                 loop {
                     #[cfg(feature = "desktop-test")]
                     if _exit_on_terminal && matches!(&action, Action::Update(Update::Changed {row, ..}) if matches!(row.state(), TaskState::Completed | TaskState::Failed)) {
@@ -176,10 +179,22 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                         action = next;
                         continue;
                     }
+                    let now = std::time::Instant::now();
+                    let elapsed = now.duration_since(last_sample);
+                    if elapsed >= traffic::PERIOD {
+                        last_sample = now;
+                        cx.update(|cx| {
+                            if cx.global_mut::<traffic::History>().sample(now, elapsed, desktop.written_bytes())
+                                && let Some((_, shell)) = &current
+                            {
+                                shell.update(cx, |_, cx| cx.notify());
+                            }
+                        });
+                    }
                     action = desktop
                         .next_action(
                             cx.background_executor()
-                                .timer(std::time::Duration::from_secs(1)),
+                                .timer(traffic::PERIOD.saturating_sub(last_sample.elapsed())),
                         )
                         .await;
                 }

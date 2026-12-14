@@ -157,3 +157,22 @@ pub fn remove_title(name: &str) -> String {
 pub const OPEN_FILE: &str = "打开文件";
 pub const REVEAL: &str = "打开所在文件夹";
 pub const RETRY_NOW: &str = "立即重试";
+
+pub const PEAK: &str = "峰值速度";
+pub const AVERAGE: &str = "平均速度";
+pub const VOLUME: &str = "区间下载量";
+pub const NETWORK: &str = "下载流量";
+pub const RECENT: &str = "近 60 秒";
+pub const NOW: &str = "现在";
+pub const SAMPLING: &str = "正在采集下载速度…";
+pub fn elapsed(seconds: u64) -> String {
+    if seconds == 0 {
+        return NOW.into();
+    }
+    format!(
+        "-{:02}:{:02}:{:02}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    )
+}

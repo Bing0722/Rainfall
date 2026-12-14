@@ -42,6 +42,7 @@ impl Shell {
     }
 
     pub(super) fn statistics(&self, cx: &Context<Self>) -> impl IntoElement {
+        let series = cx.global::<traffic::History>().range(self.pages.range);
         v_flex()
             .flex_1()
             .min_h_0()
@@ -49,7 +50,7 @@ impl Shell {
             .child(
                 h_flex()
                     .justify_between()
-                    .child(div().font_weight(FontWeight::MEDIUM).child(t::SPEED))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(t::NETWORK))
                     .child(
                         TabBar::new("range")
                             .segmented()
@@ -62,18 +63,52 @@ impl Shell {
                             })),
                     ),
             )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .gap_3()
-                    .items_center()
-                    .justify_center()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(Icon::new(Glyph::ChartLine).size_8())
-                    .child(t::no_samples(self.pages.range)),
-            )
+            .when(!series.has_data(), |view| {
+                view.child(
+                    v_flex()
+                        .flex_1()
+                        .gap_3()
+                        .items_center()
+                        .justify_center()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(Icon::new(Glyph::ChartLine).size_8())
+                        .child(t::no_samples(self.pages.range)),
+                )
+            })
+            .when(series.has_data(), |view| {
+                view.child(
+                    h_flex()
+                        .py_4()
+                        .children(series.readings().map(|(label, value)| {
+                            v_flex()
+                                .flex_1()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(label),
+                                )
+                                .child(
+                                    div()
+                                        .text_xl()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .when(label == t::CURRENT_RATE, |v| {
+                                            v.text_color(cx.theme().chart_2)
+                                        })
+                                        .child(value),
+                                )
+                        })),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(series.graph(false, cx)),
+                )
+            })
     }
-
     pub(super) fn settings(&self, cx: &Context<Self>) -> impl IntoElement {
         let border = cx.theme().border;
         let muted = cx.theme().muted_foreground;

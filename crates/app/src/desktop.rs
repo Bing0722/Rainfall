@@ -12,6 +12,7 @@ pub enum Action {
 #[derive(Default)]
 struct Snapshot {
     rows: HashMap<i64, Row>,
+    written: i64,
     removed: std::collections::HashSet<i64>,
     loaded: bool,
     fault: Option<Fault>,
@@ -39,7 +40,12 @@ impl Snapshot {
                 {
                     return false;
                 }
-                self.rows.insert(row.id(), row.clone());
+                if let Some(previous) = self.rows.insert(row.id(), row.clone())
+                    && previous.revision().0 == row.revision().0
+                {
+                    let delta = (row.downloaded() - previous.downloaded()).max(0);
+                    self.written = self.written.saturating_add(delta);
+                }
             }
             Update::Error(f) => self.fault = Some(*f),
         }
@@ -82,6 +88,12 @@ impl Desktop {
             tray,
         }
     }
+    /// Cumulative confirmed bytes for this session. Loading, restarting and
+    /// removing tasks must never add old offsets or retract recorded traffic.
+    pub fn written_bytes(&self) -> i64 {
+        self.snapshot.written
+    }
+
     pub fn has_tray(&self) -> bool {
         #[cfg(windows)]
         {
@@ -274,8 +286,12 @@ fn restored_window_gets_latest_generation_before_deltas() {
     assert!(snapshot.apply(&change(2, 3, 85)));
     assert!(matches!(&initial[..],[Update::Loaded(rows)] if rows[0].downloaded()==45));
     assert!(matches!(&snapshot.snapshot()[..],[Update::Loaded(rows)] if rows[0].downloaded()==85));
+    assert_eq!(snapshot.written, 40);
+    assert!(snapshot.apply(&change(3, 1, 85)));
+    assert!(snapshot.apply(&change(3, 2, 92)));
     snapshot.apply(&Update::Removed(1));
-    assert!(!snapshot.apply(&change(2, 4, 100)));
+    assert_eq!(snapshot.written, 47);
+    assert!(!snapshot.apply(&change(4, 1, 100)));
     assert!(snapshot.rows.is_empty());
 }
 
