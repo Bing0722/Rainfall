@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+## [0.6.15] - 2026-12-14
+
+- test(app): 增加四逻辑处理器桌面下载 CPU 对照
+
+变更文件：新增 3、修改 7、删除 0
+
+- 新增 `examples/desktop_cpu.rs`
+- 新增 `examples/support/mod.rs`
+- 新增 `scripts/desktop-cpu.ps1`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `"docs/06-\345\267\245\347\250\213\344\270\216\344\272\244\344\273\230.md"`
+- 修改 `examples/stage_one.rs`
+
 ## [0.6.14] - 2026-12-14
 
 - feat(ui): 允许等待中的任务立即重新排队

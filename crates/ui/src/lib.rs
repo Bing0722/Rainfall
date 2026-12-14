@@ -53,13 +53,18 @@ mod soak;
 #[cfg(feature = "desktop-test")]
 pub fn run_soak(seconds: u64) {
     let (controller, feed) = rainfall_app::desktop::fixture();
-    launch(controller, feed, Some(seconds))
+    launch(controller, feed, Some(seconds), false)
 }
 
 pub fn run(controller: Controller, feed: Feed) {
-    launch(controller, feed, None)
+    launch(controller, feed, None, false)
 }
-fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>) {
+#[cfg(feature = "desktop-test")]
+pub fn run_transfer_probe(controller: Controller, feed: Feed) {
+    launch(controller, feed, None, true)
+}
+
+fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_terminal: bool) {
     gpui_kit::application()
         .with_assets(assets::AllAssets)
         .run(move |cx| {
@@ -105,6 +110,10 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>) {
                 let mut probe = _seconds.map(soak::Probe::new);
                 let mut action = Action::Show;
                 loop {
+                    #[cfg(feature = "desktop-test")]
+                    if _exit_on_terminal && matches!(&action, Action::Update(Update::Changed {row, ..}) if matches!(row.state(), TaskState::Completed | TaskState::Failed)) {
+                        action = Action::Exit;
+                    }
                     match action {
                         Action::Refresh => {}
                         Action::Exit => {
