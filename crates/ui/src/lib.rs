@@ -16,7 +16,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         h_flex,
         input::{Input, InputEvent, InputState},
-        tab::{Tab, TabBar},
+        tab::TabBar,
         table::{Column, DataTable, TableDelegate, TableEvent, TableState},
         v_flex,
     },
@@ -376,33 +376,23 @@ impl Render for Shell {
                 h_flex()
                     .px_4()
                     .h_10()
-                    .border_b_1()
-                    .border_color(border)
+                    .flex_none()
+                    .gap_4()
                     .child(
                         TabBar::new("navigation")
-                            .pill()
-                            .small()
-                            .w_full()
+                            .underline()
+                            .w_48()
+                            .flex_none()
                             .selected_index(self.pages.current)
-                            .children(
-                                t::PAGES
-                                    .into_iter()
-                                    .zip([
-                                        Glyph::ArrowDownToLine,
-                                        Glyph::ChartLine,
-                                        Glyph::Settings,
-                                    ])
-                                    .map(|(title, icon)| {
-                                        Tab::new().prefix(Icon::new(icon).small()).label(title)
-                                    }),
-                            )
-                            .when(self.pages.current == 0, |tabs| {
-                                tabs.suffix(self.download_controls(cx))
-                            })
+                            .children(t::PAGES)
                             .on_click(cx.listener(|this, index: &usize, w, cx| {
                                 this.navigate(*index, w, cx)
                             })),
-                    ),
+                    )
+                    .child(div().flex_1())
+                    .when(self.pages.current == 0, |bar| {
+                        bar.child(self.download_controls(cx))
+                    }),
             )
             .child(match self.pages.current {
                 1 => self.statistics(cx).into_any_element(),
