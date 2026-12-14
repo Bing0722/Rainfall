@@ -15,7 +15,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         h_flex,
         input::{Input, InputEvent, InputState},
-        tab::TabBar,
+        tab::{Tab, TabBar},
         table::{Column, DataTable, TableDelegate, TableEvent, TableState},
         v_flex,
     },
@@ -365,9 +365,25 @@ impl Render for Shell {
                     .border_color(border)
                     .child(
                         TabBar::new("navigation")
-                            .underline()
+                            .pill()
+                            .small()
+                            .w_full()
                             .selected_index(self.pages.current)
-                            .children(t::PAGES)
+                            .children(
+                                t::PAGES
+                                    .into_iter()
+                                    .zip([
+                                        Glyph::ArrowDownToLine,
+                                        Glyph::ChartLine,
+                                        Glyph::Settings,
+                                    ])
+                                    .map(|(title, icon)| {
+                                        Tab::new().prefix(Icon::new(icon).small()).label(title)
+                                    }),
+                            )
+                            .when(self.pages.current == 0, |tabs| {
+                                tabs.suffix(self.download_controls(cx))
+                            })
                             .on_click(cx.listener(|this, index: &usize, w, cx| {
                                 this.navigate(*index, w, cx)
                             })),

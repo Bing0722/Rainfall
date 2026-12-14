@@ -126,7 +126,7 @@ impl TableDelegate for Downloads {
                                 .color(if row.error().is_some() {
                                     cx.theme().danger
                                 } else {
-                                    cx.theme().primary
+                                    cx.theme().link
                                 })
                                 .value(percent.unwrap_or_default() as f32),
                         ),
@@ -155,6 +155,9 @@ impl TableDelegate for Downloads {
                 };
                 h_flex()
                     .gap_1()
+                    .when(row.state() == Downloading, |v| {
+                        v.text_color(cx.theme().link)
+                    })
                     .when(row.error().is_some(), |v| v.text_color(cx.theme().danger))
                     .child(Icon::new(icon).small())
                     .child(self.list.status(i).unwrap_or_default())
@@ -236,6 +239,51 @@ impl Shell {
         cx.notify();
     }
 
+    pub(super) fn download_controls(&self, cx: &Context<Self>) -> impl IntoElement {
+        let selected = self.selected(cx);
+        h_flex()
+            .gap_1()
+            .child(new_button("new").small().disabled(!self.ready))
+            .child(
+                Button::new("pause")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(Glyph::Pause))
+                    .label(t::PAUSE)
+                    .tooltip(t::CONTROLS)
+                    .disabled(!self.ready || !selected.as_ref().is_some_and(Row::can_pause))
+                    .on_click(cx.listener(|this, _, w, cx| this.command(true, w, cx))),
+            )
+            .child(
+                Button::new("resume")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(Glyph::Play))
+                    .label(
+                        if selected
+                            .as_ref()
+                            .is_some_and(|r| r.can_resume() && r.needs_restart())
+                        {
+                            t::RESTART
+                        } else {
+                            t::RESUME
+                        },
+                    )
+                    .tooltip(t::CONTROLS)
+                    .disabled(!self.ready || !selected.as_ref().is_some_and(Row::can_resume))
+                    .on_click(cx.listener(|this, _, w, cx| this.command(false, w, cx))),
+            )
+            .child(
+                Button::new("remove")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(Glyph::Trash))
+                    .label(t::REMOVE)
+                    .disabled(!self.ready || !selected.as_ref().is_some_and(Row::can_remove))
+                    .on_click(cx.listener(|this, _, w, cx| this.remove_record(w, cx))),
+            )
+    }
+
     pub(super) fn downloads(&self, w: &Window, cx: &Context<Self>) -> impl IntoElement {
         let border = cx.theme().border;
         let selected = self.selected(cx);
@@ -247,55 +295,6 @@ impl Shell {
         v_flex()
             .flex_1()
             .min_h_0()
-            .child(
-                h_flex()
-                    .h_10()
-                    .mt_2()
-                    .px_4()
-                    .gap_2()
-                    .child(new_button("new").small().disabled(!self.ready))
-                    .child(
-                        Button::new("pause")
-                            .ghost()
-                            .small()
-                            .icon(Icon::new(Glyph::Pause))
-                            .label(t::PAUSE)
-                            .tooltip(t::CONTROLS)
-                            .disabled(!self.ready || !selected.as_ref().is_some_and(Row::can_pause))
-                            .on_click(cx.listener(|this, _, w, cx| this.command(true, w, cx))),
-                    )
-                    .child(
-                        Button::new("resume")
-                            .ghost()
-                            .small()
-                            .icon(Icon::new(Glyph::Play))
-                            .label(
-                                if selected
-                                    .as_ref()
-                                    .is_some_and(|r| r.can_resume() && r.needs_restart())
-                                {
-                                    t::RESTART
-                                } else {
-                                    t::RESUME
-                                },
-                            )
-                            .tooltip(t::CONTROLS)
-                            .disabled(
-                                !self.ready || !selected.as_ref().is_some_and(Row::can_resume),
-                            )
-                            .on_click(cx.listener(|this, _, w, cx| this.command(false, w, cx))),
-                    )
-                    .child(
-                        Button::new("remove")
-                            .ghost()
-                            .small()
-                            .label(t::REMOVE)
-                            .disabled(
-                                !self.ready || !selected.as_ref().is_some_and(Row::can_remove),
-                            )
-                            .on_click(cx.listener(|this, _, w, cx| this.remove_record(w, cx))),
-                    ),
-            )
             .when_some(selected.as_ref().and_then(Row::error), |v, e| {
                 v.child(
                     div()
@@ -314,17 +313,17 @@ impl Shell {
                 view.child(
                     h_flex()
                         .px_4()
-                        .py_3()
-                        .gap_3()
+                        .py_2()
+                        .gap_2()
                         .children(metrics(summary, cx).map(|(icon, label, value)| {
                             v_flex()
                                 .flex_1()
                                 .gap_1()
                                 .px_4()
-                                .py_3()
+                                .py_2()
                                 .border_1()
                                 .border_color(border)
-                                .rounded_lg()
+                                .rounded_md()
                                 .bg(cx.theme().group_box)
                                 .child(
                                     h_flex()
