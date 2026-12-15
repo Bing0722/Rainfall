@@ -4,8 +4,9 @@ version.workspace = true
 edition.workspace = true
 publish = false
 
-[lints]
-workspace = true
+[lints.rust]
+# Only delete_windows.rs permits the handle-based Win32 call.
+unsafe_code = "deny"
 
 [dependencies]
 fs2.workspace = true
@@ -20,3 +21,4 @@ sha2.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 winapi-util.workspace = true
+windows-sys.workspace = true

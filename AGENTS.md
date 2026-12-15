@@ -50,7 +50,7 @@ Rainfall 是一个 Windows 桌面下载器：把一个 URL 变成稳定、可断
 | 工具链 | Rust stable、Edition 2024、MSVC x64、Cargo workspace | 根包与六个库共用 `workspace.package` 与依赖表；应用提交 `Cargo.lock` |
 | 桌面 | `gpui-kit` 0.13 | 唯一 GUI 入口；表格复用选择、焦点与虚拟化，只定制进度单元格 |
 | 网络 | Tokio 多线程运行时 + `reqwest` 异步客户端，Windows 优先 native-tls | 关闭自动解压、隐式重试与自动跳转；TLS 与代理以锁定版本复核 |
-| 磁盘 | 标准库文件 + 有界阻塞工作队列，fs2 / winapi-util | 每任务一个逻辑写入者，串行定位与写入；预检空间与文件身份 |
+| 磁盘 | 标准库文件 + 有界阻塞工作队列，fs2 / winapi-util / windows-sys | 每任务一个逻辑写入者，串行定位与写入；预检空间与文件身份 |
 | 任务库 | `rusqlite` + bundled SQLite，单线程持有连接 | 段与任务状态必须同一事务；不引入 ORM 或第二套连接池 |
 | Windows 托盘 | `tray-icon` 0.28 | 仅限 app 的通知区域桥接，窗口仍由 gpui-kit 管理 |
 | 更新检查 | `semver` + `reqwest` | 比较 GitHub 正式发布版本，仅提示 |
@@ -84,7 +84,7 @@ Rainfall/
 ├─ crates/
 │  ├─ core/                rainfall_core      值类型、路径与命名、格式化、错误码
 │  ├─ domain/              rainfall_domain    任务、分段、状态机、快照
-│  ├─ engine/              rainfall_engine    调度、探测、传输、写入顺序、限速、重试、TaskStore
+│  ├─ engine/              rainfall_engine    调度、探测、传输、写入顺序、文件删除、限速、重试、TaskStore
 │  ├─ storage/             rainfall_storage   SQLite 连接、迁移、批量事务
 │  ├─ app/                 rainfall_app       控制器、运行时生命周期、设置、Windows 托盘、通知、单实例
 │  └─ ui/                  rainfall_ui        GPUI 视图、表格委托、对话框、主题

@@ -1,4 +1,13 @@
 //! Blocking operations. Keep the verified handle open until the writer drains.
+#[cfg(windows)]
+#[path = "delete_windows.rs"]
+mod delete;
+#[cfg(windows)]
+pub(crate) use delete::delete_verified;
+#[cfg(not(windows))]
+pub(crate) fn delete_verified(_: &TaskRecord) -> Result<(), TargetError> {
+    Err(io::ErrorKind::Unsupported.into())
+}
 use rainfall_domain::{LocalFile, TaskRecord, download_name};
 use std::{
     fs::{File, OpenOptions},

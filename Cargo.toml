@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.6.31"
+version = "0.6.32"
 edition = "2024"
 
 [workspace.lints.rust]
@@ -20,6 +20,7 @@ semver = "1"
 directories = "6.0"
 rainfall_core = { path = "crates/core" }
 fs2 = "0.4"
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
 winapi-util = "0.1"
 percent-encoding = "2.3"
 rusqlite = { version = "0.44", features = ["bundled"] }

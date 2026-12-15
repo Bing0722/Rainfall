@@ -61,6 +61,12 @@ impl Controller {
             immediate,
         })
     }
+    pub fn delete_file(&self, row: &Row) -> Result<(), Fault> {
+        if !row.can_delete_file() {
+            return Err(Fault::FileChanged);
+        }
+        self.handle.delete_file(row.id(), row.revision().0)
+    }
     pub fn remove(&self, id: i64) -> Result<(), Fault> {
         self.handle.remove(id)
     }
@@ -213,6 +219,13 @@ impl Row {
     }
     pub fn can_retry_now(&self) -> bool {
         self.state() == WaitingRetry
+    }
+    pub fn can_delete_file(&self) -> bool {
+        cfg!(windows)
+            && self.can_remove()
+            && self.target().is_some()
+            && self.record.identity.is_some()
+            && self.local() == LocalFile::Normal
     }
     pub fn can_remove(&self) -> bool {
         self.state() != Pausing

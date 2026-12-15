@@ -32,6 +32,10 @@ pub enum Fault {
     Migration,
     #[error("database is busy")]
     Busy,
+    #[error("file changed or missing")]
+    FileChanged,
+    #[error("file could not be deleted")]
+    DeleteFile,
     #[error("worker unavailable")]
     Worker,
     #[error("invalid download request")]
@@ -72,7 +76,7 @@ impl Spec {
 #[derive(Debug)]
 enum Command {
     Create(Spec, Priority),
-    Remove(i64),
+    Remove(i64, Option<i64>),
     Parallel(u8),
     Connections(u8),
     Retries(u8),
@@ -135,7 +139,10 @@ impl Handle {
         send(&self.commands, Command::Parallel(count))
     }
     pub fn remove(&self, id: i64) -> Result<(), Fault> {
-        send(&self.commands, Command::Remove(id))
+        send(&self.commands, Command::Remove(id, None))
+    }
+    pub fn delete_file(&self, id: i64, generation: i64) -> Result<(), Fault> {
+        send(&self.commands, Command::Remove(id, Some(generation)))
     }
     pub fn pause(&self, id: i64) -> Result<(), Fault> {
         send(&self.pause, id)
@@ -231,7 +238,7 @@ struct Scheduler<S> {
     tasks: BTreeMap<i64, TaskRecord>,
     active: HashMap<i64, Active>,
     workers: JoinSet<(Run, Fact)>,
-    pending_removal: std::collections::HashSet<i64>,
+    pending_removal: HashMap<i64, Option<i64>>,
     last_id: i64,
     parallel: usize,
     retry_limit: u8,
@@ -327,24 +334,47 @@ impl<S: TaskStore> Scheduler<S> {
         Ok(())
     }
 
-    fn remove(&mut self, id: i64) -> Result<(), Fault> {
+    async fn remove(&mut self, id: i64, delete_generation: Option<i64>) -> Result<(), Fault> {
         let Some(t) = self.tasks.get(&id) else {
             return Ok(());
         };
+        if delete_generation.is_some_and(|g| g != t.generation || t.path.is_none()) {
+            let _ = self.inbox.events.send(Event::Error(Fault::FileChanged));
+            return Ok(());
+        }
         if self.active.contains_key(&id) {
-            self.pending_removal.insert(id);
+            self.pending_removal.entry(id).or_insert(delete_generation);
             return self.pause(id);
         }
-        self.store.remove(t)?;
+        if delete_generation.is_some() {
+            let copy = t.clone();
+            let result = task::spawn_blocking(move || target::delete_verified(&copy)).await;
+            let fault = match result {
+                Ok(Ok(())) => None,
+                Ok(Err(TargetError::Changed)) => Some(Fault::FileChanged),
+                Ok(Err(TargetError::Io(e))) if e.kind() == std::io::ErrorKind::NotFound => {
+                    Some(Fault::FileChanged)
+                }
+                _ => Some(Fault::DeleteFile),
+            };
+            if let Some(fault) = fault {
+                let _ = self.inbox.events.send(Event::Error(fault));
+                return Ok(());
+            }
+        }
+        if let Err(e) = self.store.remove(t) {
+            let _ = self.inbox.events.send(Event::Error(e));
+            return Ok(());
+        }
         self.client.limiter().set(Some(id), 0);
         self.tasks.remove(&id);
         self.budgets.remove(&id);
         let _ = self.inbox.events.send(Event::Removed(id));
         Ok(())
     }
-    fn command(&mut self, cmd: Command) -> Result<(), Fault> {
+    async fn command(&mut self, cmd: Command) -> Result<(), Fault> {
         match cmd {
-            Command::Remove(id) => self.remove(id),
+            Command::Remove(id, generation) => self.remove(id, generation).await,
             Command::Rate(id, rate) => {
                 if id.is_none_or(|id| self.tasks.contains_key(&id)) {
                     self.client.limiter().set(id, rate);
@@ -532,10 +562,7 @@ impl<S: TaskStore> Scheduler<S> {
             return Ok(());
         };
         self.active.remove(&id);
-        if self.pending_removal.remove(&id) {
-            drop(fact);
-            return self.remove(id);
-        }
+        let removal = self.pending_removal.remove(&id);
         let stopping = t.state == Pausing;
         let mut error = None;
         let mut transfer = None;
@@ -647,7 +674,11 @@ impl<S: TaskStore> Scheduler<S> {
                 Completed
             },
         );
-        self.commit(t, false)
+        self.commit(t, false)?;
+        if let Some(generation) = removal {
+            return self.remove(id, generation).await;
+        }
+        Ok(())
     }
 
     fn inspect_files(&self, scans: &mut JoinSet<Vec<(i64, i64, i64, LocalFile)>>) {
@@ -717,7 +748,7 @@ impl<S: TaskStore> Scheduler<S> {
                         }
                     }
                 }
-                Some(cmd)=self.inbox.commands.recv(),if !closing=>self.command(cmd)?,
+                Some(cmd)=self.inbox.commands.recv(),if !closing=>self.command(cmd).await?,
             }
         }
     }

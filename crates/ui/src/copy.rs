@@ -101,6 +101,8 @@ pub fn total_speed(speed: i64) -> String {
 pub fn fault(f: Fault) -> &'static str {
     match f {
         Fault::Invalid => "请检查下载链接和完整的保存目录。",
+        Fault::FileChanged => "文件已移动或修改，已保留记录。请核对保存位置后仅移除记录。",
+        Fault::DeleteFile => "无法删除文件，已保留记录。请关闭占用文件的程序并检查权限。",
         Fault::Storage => "无法读写任务库，请检查磁盘空间和目录权限后重启。",
         Fault::Busy => "任务库已被占用，请切回已打开的 Rainfall 或从系统托盘还原。",
         Fault::Migration => "任务库升级失败，原库已保留。请检查磁盘后重试。",
@@ -159,6 +161,10 @@ pub const RATE_OPTIONS: [&str; 6] = [
 pub const NUMBERS: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
 pub const RETRY_OPTIONS: [&str; 6] = ["0", "1", "2", "3", "4", "5"];
 pub const REMOVE: &str = "移除记录";
+pub const WITH_FILE: &str = "同时删除文件";
+pub const DELETE_FILE: &str = "删除文件";
+pub const DELETE_INFO: &str = "将停止下载、移除记录并永久删除本地文件，无法恢复。";
+pub const ONLY_RECORD: &str = "无法确认原文件，仅移除下载记录。";
 pub const KEEP_FILE: &str = "将停止下载并移除这条记录，保留磁盘上的文件。";
 pub fn remove_title(name: &str) -> String {
     format!("移除「{name}」的记录？")

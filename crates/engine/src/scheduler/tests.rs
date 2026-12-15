@@ -284,6 +284,11 @@ async fn sustained_megabyte_per_second() {
 
 #[tokio::test]
 async fn simultaneous_pause_and_remove_drains_without_reusing_id() {
+    remove_while_active(false).await;
+    #[cfg(windows)]
+    remove_while_active(true).await;
+}
+async fn remove_while_active(delete: bool) {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/sample", listener.local_addr().unwrap());
@@ -328,13 +333,21 @@ async fn simultaneous_pause_and_remove_drains_without_reusing_id() {
             Event::Changed(t) if t.state == Downloading && t.segments.downloaded() == 2 => {
                 path = t.path;
                 handle.pause(t.id).unwrap();
-                handle.remove(t.id).unwrap();
+                if delete {
+                    handle.delete_file(t.id, t.generation).unwrap()
+                } else {
+                    handle.remove(t.id).unwrap()
+                }
             }
             Event::Removed(1) => {
                 assert!(store.0.lock().unwrap().is_empty());
                 let path = path.take().unwrap();
-                assert_eq!(&std::fs::read(&path).unwrap()[..2], b"ok");
-                std::fs::remove_file(path).unwrap();
+                if delete {
+                    assert!(!std::path::Path::new(&path).exists())
+                } else {
+                    assert_eq!(&std::fs::read(&path).unwrap()[..2], b"ok");
+                    std::fs::remove_file(path).unwrap();
+                }
                 release.send(()).unwrap();
                 handle.create(spec()).unwrap();
             }
@@ -407,4 +420,74 @@ async fn retry_now_requeues_without_resetting_budget() {
     handle.shutdown();
     job.await.unwrap();
     server.join().unwrap();
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn delete_rechecks_identity_and_retains_failed_records() {
+    let store = Store::default();
+    let dir = std::env::temp_dir().join(format!("rainfall-delete-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let mut t = TaskRecord::queued(
+        1,
+        0,
+        spec().url,
+        dir.display().to_string(),
+        "original.bin".into(),
+    );
+    transition(&mut t, Paused);
+    drop(target::reserve(&mut t, "", "").unwrap());
+    t.identity = Some(target::checkpoint(&t).unwrap());
+    let path = t.path.clone().unwrap();
+    let moved = dir.join("moved");
+    store.0.lock().unwrap().push(t.clone());
+    let (handle, inbox, mut events) = channels();
+    let job = tokio::spawn(inbox.run(Ok(store.clone())));
+    assert!(matches!(events.recv().await, Some(Event::Loaded(_))));
+    async fn outcome(events: &mut mpsc::UnboundedReceiver<Event>) -> Option<Event> {
+        loop {
+            let event = events.recv().await;
+            if !matches!(event, Some(Event::Changed(_))) {
+                return event;
+            }
+        }
+    }
+    handle.delete_file(1, t.generation + 1).unwrap();
+    assert!(matches!(
+        outcome(&mut events).await,
+        Some(Event::Error(Fault::FileChanged))
+    ));
+    std::fs::rename(&path, &moved).unwrap();
+    std::fs::write(&path, b"").unwrap();
+    handle.delete_file(1, t.generation).unwrap();
+    assert!(matches!(
+        outcome(&mut events).await,
+        Some(Event::Error(Fault::FileChanged))
+    ));
+    assert!(std::path::Path::new(&path).exists());
+    assert_eq!(store.0.lock().unwrap().len(), 1);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::rename(&moved, &path).unwrap();
+    use std::os::windows::fs::OpenOptionsExt;
+    let held = File::options()
+        .read(true)
+        .share_mode(1)
+        .open(&path)
+        .unwrap();
+    handle.delete_file(1, t.generation).unwrap();
+    assert!(matches!(
+        outcome(&mut events).await,
+        Some(Event::Error(Fault::DeleteFile))
+    ));
+    drop(held);
+    handle.delete_file(1, t.generation).unwrap();
+    assert!(matches!(
+        outcome(&mut events).await,
+        Some(Event::Removed(1))
+    ));
+    assert!(!std::path::Path::new(&path).exists());
+    assert!(store.0.lock().unwrap().is_empty());
+    handle.shutdown();
+    job.await.unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }

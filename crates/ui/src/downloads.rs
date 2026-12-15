@@ -596,22 +596,58 @@ impl Shell {
             return;
         };
         let weak = cx.weak_entity();
+        let choice = std::rc::Rc::new(std::cell::Cell::new(false));
         w.open_alert_dialog(cx, move |alert, _, _| {
             let weak = weak.clone();
             let id = row.id();
+            let delete = choice.get();
+            let option = choice.clone();
+            let confirmed = row.clone();
+            let description = if delete {
+                t::DELETE_INFO
+            } else if row.target().is_some() && !row.can_delete_file() {
+                t::ONLY_RECORD
+            } else {
+                t::KEEP_FILE
+            };
             alert
                 .title(t::remove_title(row.name()))
-                .description(t::KEEP_FILE)
+                .description(v_flex().gap_3().child(description).when(
+                    row.can_delete_file(),
+                    |view| {
+                        view.child(
+                            component::checkbox::Checkbox::new("remove-file")
+                                .label(t::WITH_FILE)
+                                .checked(delete)
+                                .on_change(move |value, w, _| {
+                                    option.set(*value);
+                                    w.refresh()
+                                }),
+                        )
+                    },
+                ))
                 .confirm()
-                .ok_text(t::REMOVE)
+                .ok_text(if delete { t::DELETE_FILE } else { t::REMOVE })
+                .when(delete, |alert| {
+                    alert.ok_variant(component::button::ButtonVariant::Danger)
+                })
                 .cancel_text(t::CANCEL)
                 .on_ok(move |_, _, cx| {
                     let _ = weak.update(cx, |this, cx| {
-                        if this
-                            .selected(cx)
-                            .is_some_and(|r| r.id() == id && r.can_remove())
+                        if let Some(current) =
+                            this.selected(cx).filter(|r| r.id() == id && r.can_remove())
                         {
-                            this.fault = this.controller.remove(id).err();
+                            this.fault = if delete {
+                                if current.revision().0 != confirmed.revision().0
+                                    || current.target() != confirmed.target()
+                                {
+                                    Some(Fault::FileChanged)
+                                } else {
+                                    this.controller.delete_file(&current).err()
+                                }
+                            } else {
+                                this.controller.remove(id).err()
+                            };
                             cx.notify();
                         }
                     });
