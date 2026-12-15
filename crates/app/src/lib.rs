@@ -107,6 +107,15 @@ pub fn start_in<S: TaskStore>(
     directory: Option<PathBuf>,
     factory: impl FnOnce() -> Result<S, Fault> + Send + 'static,
 ) -> (Session, Controller, Feed) {
+    start_with_directories(directory, None, factory)
+}
+
+/// The launcher supplies a portable default. A saved user choice still takes precedence.
+pub fn start_with_directories<S: TaskStore>(
+    directory: Option<PathBuf>,
+    default_downloads: Option<PathBuf>,
+    factory: impl FnOnce() -> Result<S, Fault> + Send + 'static,
+) -> (Session, Controller, Feed) {
     let (settings, writer) = settings::Settings::open(directory);
     let p = settings.snapshot();
     let (releases, worker) = releases::Releases::channel();
@@ -115,8 +124,9 @@ pub fn start_in<S: TaskStore>(
     }
     let (handle, inbox, events) = scheduler::channels();
     let (done, finished) = mpsc::channel();
-    let downloads = UserDirs::new()
-        .and_then(|d| d.download_dir().map(|p| p.display().to_string()))
+    let downloads = default_downloads
+        .or_else(|| UserDirs::new()?.download_dir().map(PathBuf::from))
+        .map(|path| path.display().to_string())
         .unwrap_or_default();
     std::thread::spawn(move || {
         if let Ok(runtime) = tokio::runtime::Runtime::new() {

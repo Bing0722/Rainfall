@@ -29,9 +29,24 @@ impl TaskStore for Repository {
 }
 
 pub fn start(directory: Option<PathBuf>) -> (Session, Controller, Feed) {
-    rainfall_app::start_in(directory.clone(), move || {
+    start_with_directories(directory, None)
+}
+
+pub fn start_lite(directory: PathBuf) -> (Session, Controller, Feed) {
+    let downloads = directory.join("Downloads");
+    start_with_directories(Some(directory), Some(downloads))
+}
+
+fn start_with_directories(
+    directory: Option<PathBuf>,
+    downloads: Option<PathBuf>,
+) -> (Session, Controller, Feed) {
+    rainfall_app::start_with_directories(directory.clone(), downloads.clone(), move || {
         let directory = directory.ok_or(Fault::Storage)?;
         std::fs::create_dir_all(&directory).map_err(|_| Fault::Storage)?;
+        if let Some(path) = downloads {
+            std::fs::create_dir_all(path).map_err(|_| Fault::Storage)?;
+        }
         TaskRepository::open_directory(&directory)
             .map(Repository)
             .map_err(fault)

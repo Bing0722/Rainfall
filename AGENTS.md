@@ -21,7 +21,7 @@ Rainfall 是一个 Windows 桌面下载器：把一个 URL 变成稳定、可断
 | 包名 / crate 前缀 | `rainfall`（`rainfall_core`、`rainfall_engine` …） |
 | 可执行文件 | `rainfall.exe`（`Rainfall.exe` 由打包步骤改名） |
 | 目标平台 | Windows 10/11 x64（首要）；其他平台不保证 |
-| 数据目录 | `%APPDATA%\Rainfall`（`settings.json`、`tasks.db`、`logs\`；ADR-013 同名异构库冲突时用 `rust\tasks.db`） |
+| 数据目录 | 普通版 `%APPDATA%\Rainfall`，轻量版为程序所在目录（`settings.json`、`tasks.db`、`logs\`；ADR-013 同名异构库冲突时用 `rust\tasks.db`） |
 
 ### 设计规格在哪里读
 
@@ -159,7 +159,7 @@ main → storage → domain
 
 ### 4.4 持久化与启动恢复
 
-18. **数据目录 `%APPDATA%\Rainfall`**：`settings.json` 存版本化偏好（同目录临时写完再替换），`tasks.db` 存恢复事实，`logs\` 存脱敏事件；代理凭据交给 Windows 凭据存储，**不写进任何文件**。
+18. **普通版数据目录 `%APPDATA%\Rainfall`，轻量版使用程序所在目录（ADR-023）**：`settings.json` 存版本化偏好（同目录临时写完再替换），`tasks.db` 存恢复事实，`logs\` 存脱敏事件；代理凭据交给 Windows 凭据存储，**不写进任何文件**。
 19. **SQLite 固定 PRAGMA**：`journal_mode=WAL`、`synchronous=NORMAL`、`foreign_keys=ON`、`busy_timeout=3000`。段与任务状态**同一事务**、串行执行、**拒绝旧代次覆盖**；写入失败保留上次事务并提示。
 20. **启动先读 `user_version`**：新于程序支持版本则**停止写入**；升级前备份一致快照，按编号在同一事务内迁移并更新版本；失败回滚并保留原库，提示恢复或重试——**不要**把迁移失败误判为数据库损坏。
 21. **恢复时不沿用可疑偏移**：检查文件身份、预期长度、段覆盖与远端验证器；中断的 `Probing`／`Downloading` 经 `Pausing` 收敛到 `Paused`，中断校验保留 `Verifying` 并重新校验全文件。只有所有写入者退出且最后事务成功才清除 `dirty`。
