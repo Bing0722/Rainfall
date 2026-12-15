@@ -1,4 +1,5 @@
 use super::*;
+use component::menu::{PopupMenu, PopupMenuItem};
 use component::progress::Progress;
 
 pub(super) struct Downloads {
@@ -36,6 +37,48 @@ impl Downloads {
 }
 
 impl TableDelegate for Downloads {
+    fn context_menu(
+        &mut self,
+        index: usize,
+        menu: PopupMenu,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        let Some(row) = self.list.row(index) else {
+            return menu;
+        };
+        let id = row.id();
+        let item = |label: &'static str, action: RowAction| {
+            let shell = self.shell.clone();
+            PopupMenuItem::new(label)
+                .disabled(!action.enabled(row))
+                .on_click(move |_, w, cx| {
+                    let shell = shell.clone();
+                    // Let the menu return focus before opening a confirmation dialog.
+                    w.defer(cx, move |w, cx| {
+                        let _ = shell.update(cx, |this, cx| this.run_row_action(id, action, w, cx));
+                    });
+                })
+        };
+        use RowAction::*;
+        menu.item(item(t::PAUSE, Pause).icon(Icon::new(Glyph::Pause)))
+            .item(item(resume_label(row), Resume).icon(Icon::new(Glyph::Play)))
+            .when(row.can_retry_now(), |m| {
+                m.item(item(t::RETRY_NOW, Retry).icon(Icon::new(Glyph::RotateCw)))
+            })
+            .separator()
+            .item(item(t::OPEN_FILE, Open).icon(Icon::new(Glyph::File)))
+            .item(item(t::REVEAL, Reveal))
+            .item(item(t::COPY_URL, Copy))
+            .item(item(t::DETAILS, Details))
+            .separator()
+            .item(
+                item(t::REMOVE, Remove)
+                    .icon(Icon::new(Glyph::Trash))
+                    .danger(),
+            )
+    }
+
     fn columns_count(&self, _: &App) -> usize {
         t::COLUMNS.len()
     }
@@ -319,16 +362,7 @@ impl Shell {
                     .ghost()
                     .small()
                     .icon(Icon::new(Glyph::Play))
-                    .label(
-                        if selected
-                            .as_ref()
-                            .is_some_and(|r| r.can_resume() && r.needs_restart())
-                        {
-                            t::RESTART
-                        } else {
-                            t::RESUME
-                        },
-                    )
+                    .label(selected.as_ref().map_or(t::RESUME, resume_label))
                     .tooltip(t::CONTROLS)
                     .disabled(!self.ready || !selected.as_ref().is_some_and(Row::can_resume))
                     .on_click(cx.listener(|this, _, w, cx| this.command(false, w, cx))),
@@ -587,7 +621,80 @@ pub(super) fn select(
     }
 }
 
+fn resume_label(row: &Row) -> &'static str {
+    if row.can_resume() && row.needs_restart() {
+        t::RESTART
+    } else {
+        t::RESUME
+    }
+}
+
+#[derive(Clone, Copy)]
+enum RowAction {
+    Pause,
+    Resume,
+    Retry,
+    Open,
+    Reveal,
+    Copy,
+    Details,
+    Remove,
+}
+
+impl RowAction {
+    fn enabled(self, row: &Row) -> bool {
+        match self {
+            Self::Pause => row.can_pause(),
+            Self::Resume => row.can_resume(),
+            Self::Retry => row.can_retry_now(),
+            Self::Open => row.can_open(),
+            Self::Reveal => row.target().is_some(),
+            Self::Copy => !row.url().is_empty(),
+            Self::Details => true,
+            Self::Remove => row.can_remove(),
+        }
+    }
+}
+
 impl Shell {
+    fn run_row_action(
+        &mut self,
+        id: i64,
+        action: RowAction,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.ready || self.pages.current != 0 || w.has_active_dialog(cx) {
+            return;
+        }
+        let list = &self.table.read(cx).delegate().list;
+        let Some(row) = list
+            .position(id)
+            .and_then(|i| list.row(i))
+            .filter(|r| action.enabled(r))
+            .cloned()
+        else {
+            return;
+        };
+        self.table.update(cx, |table, cx| {
+            select(table, Some(id), cx);
+            table.focus_handle(cx).focus(w, cx);
+        });
+        match action {
+            RowAction::Pause => self.command(true, w, cx),
+            RowAction::Resume => self.command(false, w, cx),
+            RowAction::Retry => self.fault = self.controller.resume(id, false).err(),
+            RowAction::Open => open(&row, false, cx),
+            RowAction::Reveal => open(&row, true, cx),
+            RowAction::Copy => {
+                cx.write_to_clipboard(ClipboardItem::new_string(row.url().to_owned()))
+            }
+            RowAction::Details => self.open_details(id, w, cx),
+            RowAction::Remove => self.remove_record(w, cx),
+        }
+        cx.notify();
+    }
+
     pub(super) fn remove_record(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.ready || self.pages.current != 0 || w.has_active_dialog(cx) {
             return;
