@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+## [0.6.35] - 2026-12-15
+
+- build(package): 一键打包单目录轻量版
+
+变更文件：新增 3、修改 7、删除 0
+
+- 新增 `scripts/package.cmd`
+- 新增 `scripts/package.ps1`
+- 新增 `scripts/test-package.ps1`
+- 修改 `.gitignore`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `README.md`
+- 修改 `VERSION`
+- 修改 `"docs/06-\345\267\245\347\250\213\344\270\216\344\272\244\344\273\230.md"`
+
 ## [0.6.34] - 2026-12-15
 
 - feat(app): 支持单目录便携轻量版

@@ -6,7 +6,7 @@ Windows 桌面下载器，使用 Rust + [`gpui-kit`](https://gpui-kit.com) 编�
 
 ## 状态
 
-已完成设计规格评审稿：[`docs/01`](docs/01-技术栈.md) 技术选型、[`docs/02`](docs/02-总体架构.md) 依赖与消息、[`docs/03`](docs/03-领域模型.md) 状态机与持久化、[`docs/04`](docs/04-下载引擎.md) 下载引擎、[`docs/05`](docs/05-界面设计.md) 界面、[`docs/06`](docs/06-工程与交付.md) 验收。已搭建 Cargo 工作区，正在实现第一阶段。可用 `cargo test --workspace` 运行测试。当前入口仅输出版本，尚无可用的桌面下载功能。
+Windows 桌面版可用，提供普通版和单目录轻量版。完整规格见 [设计文档](docs/README.md)。
 
 ## 开工前
 
@@ -39,10 +39,22 @@ AGENTS.md     编码代理约定（分层、引擎铁律、编码规范、Git �
 VERSION       版本号唯一来源
 CHANGELOG.md  发布记录（脚本自动写入）
 docs/         01–06 设计与工程规格
-scripts/      release.ps1 / install-hooks.ps1
+scripts/      package.cmd / release.cmd / install-hooks.cmd
 .githooks/    提交守卫（要求版本号随改动升级）
 ```
 
 ## 构建
 
-工作区尚未创建，`cargo build` 暂不可用。骨架建立后此处会更新为实际命令。
+在 Windows x64 上使用 Rust stable 和 MSVC 工具链。普通版用 `cargo run` 启动，用 `cargo build --release --locked` 构建。
+
+### 打包轻量版
+
+双击 [scripts/package.cmd](scripts/package.cmd) 即可生成 `dist\Rainfall\Rainfall.exe`。也可以在命令行指定一个输出目录。
+
+```powershell
+.\scripts\package.cmd "D:\Apps\Rainfall"
+```
+
+把生成的单个 `Rainfall.exe` 放入独立、可写的文件夹即可运行。任务库和设置保存在程序旁，默认下载到其中的 `Downloads`。普通版数据不会自动导入。移动目录后，历史任务和手动指定的路径仍指向原位置。
+
+更新前请先从托盘退出程序，再向原目录打包。打包只替换 `Rainfall.exe`，不会清空目录。分发给其他人时只复制程序，避免附带个人设置、历史记录和下载内容。
