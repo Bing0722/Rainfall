@@ -9,13 +9,14 @@ pub(super) const PERIOD: Duration = Duration::from_secs(1);
 const SPANS: [u64; 5] = [60, 300, 1800, 7200, 86400];
 const MAX_POINTS: usize = 360;
 
+#[derive(Clone)]
 struct Sample {
     at: Instant,
     elapsed: Duration,
     bytes: i64,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct History {
     previous: i64,
     samples: VecDeque<Sample>,
@@ -23,7 +24,7 @@ pub(super) struct History {
 }
 impl Global for History {}
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Series {
     points: Vec<(u64, i64)>,
     peak: i64,
@@ -98,6 +99,9 @@ impl Series {
     pub(super) fn has_data(&self) -> bool {
         !self.points.is_empty()
     }
+    pub(super) fn peak_rate(&self) -> i64 {
+        self.peak
+    }
     pub(super) fn readings(&self) -> [(&'static str, String); 4] {
         [
             (t::CURRENT_RATE, list::rate(self.current)),
@@ -116,7 +120,7 @@ impl Series {
                 .when(!mini, |v| v.child(t::SAMPLING))
                 .into_any_element();
         }
-        let color = cx.theme().chart_2;
+        let color = cx.theme().chart_1;
         AreaChart::new(self.points.clone())
             .id(if mini {
                 "speed-preview"

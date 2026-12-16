@@ -209,11 +209,6 @@ impl TaskList {
         self.rebuild();
     }
 
-    pub(super) fn summary(&self) -> (usize, usize, i64) {
-        let q = self.queue_summary();
-        (q.active_transfers, q.queued, q.total_speed)
-    }
-
     pub(super) fn queue_summary(&self) -> QueueSummary {
         let mut s = QueueSummary::default();
         for row in self.rows.values() {

@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [0.6.41] - 2026-12-16
+
+- feat(ui): 重构三列胶囊顶栏、双卡英雄概况带与任务表卡片舞台
+
+变更文件：新增 1、修改 10、删除 0
+
+- 新增 `crates/ui/src/hero.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/list.rs`
+- 修改 `crates/ui/src/pages.rs`
+- 修改 `crates/ui/src/traffic.rs`
+
 ## [0.6.40] - 2026-12-16
 
 - feat(ui): 实现集中命令可用性矩阵与字节比例分段进度条

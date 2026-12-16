@@ -1,20 +1,23 @@
 use super::*;
-use component::Selectable;
+use component::{Selectable, popover::Popover};
 
 #[derive(Default)]
 pub(super) struct Pages {
     pub(super) current: usize,
     theme: usize,
+    backdrop: usize,
     density: usize,
     overview: usize,
     range: usize,
     section: usize,
+    peak_velocity: bool,
 }
 
 impl Pages {
     pub(super) fn restored(p: &rainfall_app::Preferences) -> Self {
         Self {
             theme: p.theme,
+            backdrop: p.backdrop,
             density: p.density,
             overview: p.overview,
             ..Self::default()
@@ -22,10 +25,16 @@ impl Pages {
     }
 
     pub(super) fn row_height(&self) -> f32 {
-        [1.875, 2., 2.5][self.density]
+        [2.0, 2.375, 2.875][self.density]
     }
     pub(super) fn set_section(&mut self, section: usize) {
         self.section = section;
+    }
+    pub(super) fn show_peak_velocity(&self) -> bool {
+        self.peak_velocity
+    }
+    pub(super) fn toggle_peak_velocity(&mut self) {
+        self.peak_velocity = !self.peak_velocity;
     }
 
     pub(super) fn show_overview(&self, height: f32) -> bool {
@@ -57,8 +66,163 @@ impl Shell {
         cx.notify();
     }
 
+    pub(super) fn quick_appearance_popover(&self, cx: &Context<Self>) -> impl IntoElement {
+        let shell = cx.weak_entity();
+        let theme_ix = self.pages.theme;
+        let backdrop_ix = self.pages.backdrop;
+        let density_ix = self.pages.density;
+        let overview_ix = self.pages.overview;
+        let speed_ix = cx.global::<Limits>().speed;
+
+        Popover::new("quick-appearance-popover")
+            .anchor(Anchor::TopRight)
+            .trigger(
+                Button::new("quick-appearance-btn")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(Glyph::Settings))
+                    .accessibility_label(t::QUICK_SETTINGS)
+                    .tooltip(t::QUICK_SETTINGS),
+            )
+            .content(move |_, _, cx| {
+                let muted = cx.theme().muted_foreground;
+                let border = cx.theme().border;
+                let s_theme = shell.clone();
+                let s_backdrop = shell.clone();
+                let s_density = shell.clone();
+                let s_overview = shell.clone();
+                let s_speed = shell.clone();
+                let s_open = shell.clone();
+                let group = |label: &'static str, control: AnyElement| {
+                    v_flex()
+                        .gap_1p5()
+                        .child(div().text_xs().text_color(muted).child(label))
+                        .child(control)
+                };
+                v_flex()
+                    .w_80()
+                    .p_3()
+                    .gap_3()
+                    .text_sm()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t::QUICK_SETTINGS),
+                    )
+                    .child(group(
+                        t::THEME,
+                        TabBar::new("quick-theme")
+                            .segmented()
+                            .xsmall()
+                            .children(t::THEMES)
+                            .selected_index(theme_ix)
+                            .on_click(move |ix: &usize, w, cx| {
+                                let i = *ix;
+                                let _ = s_theme.update(cx, |this, cx| {
+                                    this.pages.theme = i;
+                                    this.controller.configure(|p| {
+                                        p.theme = i;
+                                        p.palette = None;
+                                    });
+                                    theme::sync(&this.controller.preferences(), w, cx);
+                                    cx.notify();
+                                });
+                            })
+                            .into_any_element(),
+                    ))
+                    .child(group(
+                        t::BACKDROP,
+                        TabBar::new("quick-backdrop")
+                            .segmented()
+                            .xsmall()
+                            .children(t::BACKDROPS)
+                            .selected_index(backdrop_ix)
+                            .on_click(move |ix: &usize, w, cx| {
+                                let i = *ix;
+                                let _ = s_backdrop.update(cx, |this, cx| {
+                                    this.pages.backdrop = i;
+                                    this.controller.configure(|p| p.backdrop = i);
+                                    theme::sync(&this.controller.preferences(), w, cx);
+                                    cx.notify();
+                                });
+                            })
+                            .into_any_element(),
+                    ))
+                    .child(group(
+                        t::DENSITY,
+                        TabBar::new("quick-density")
+                            .segmented()
+                            .xsmall()
+                            .children(t::DENSITIES)
+                            .selected_index(density_ix)
+                            .on_click(move |ix: &usize, _, cx| {
+                                let i = *ix;
+                                let _ = s_density.update(cx, |this, cx| {
+                                    this.pages.density = i;
+                                    this.controller.configure(|p| p.density = i);
+                                    cx.notify();
+                                });
+                            })
+                            .into_any_element(),
+                    ))
+                    .child(group(
+                        t::OVERVIEW,
+                        TabBar::new("quick-overview")
+                            .segmented()
+                            .xsmall()
+                            .children(t::MODES)
+                            .selected_index(overview_ix)
+                            .on_click(move |ix: &usize, _, cx| {
+                                let i = *ix;
+                                let _ = s_overview.update(cx, |this, cx| {
+                                    this.pages.overview = i;
+                                    this.controller.configure(|p| p.overview = i);
+                                    cx.notify();
+                                });
+                            })
+                            .into_any_element(),
+                    ))
+                    .child(group(
+                        t::GLOBAL_RATE,
+                        TabBar::new("quick-speed")
+                            .segmented()
+                            .xsmall()
+                            .children(t::RATE_OPTIONS)
+                            .selected_index(speed_ix)
+                            .on_click(move |ix: &usize, _, cx| {
+                                let i = *ix;
+                                let _ = s_speed.update(cx, |this, cx| {
+                                    let mut updated = *cx.global::<Limits>();
+                                    let res = updated.change("speed", i, &this.controller, cx);
+                                    if res.is_ok() {
+                                        cx.set_global(updated);
+                                    }
+                                    this.fault = res.err();
+                                    cx.notify();
+                                });
+                            })
+                            .into_any_element(),
+                    ))
+                    .child(
+                        div().pt_2().border_t_1().border_color(border).child(
+                            Button::new("quick-open-settings")
+                                .ghost()
+                                .small()
+                                .w_full()
+                                .label(t::OPEN_FULL_SETTINGS)
+                                .on_click(move |_, w, cx| {
+                                    let _ = s_open.update(cx, |this, cx| {
+                                        this.pages.set_section(0);
+                                        this.navigate(2, w, cx);
+                                    });
+                                }),
+                        ),
+                    )
+            })
+    }
+
     pub(super) fn statistics(&self, cx: &Context<Self>) -> impl IntoElement {
-        let series = cx.global::<traffic::History>().range(self.pages.range);
+        let series = self.effective_history(cx).range(self.pages.range);
         v_flex()
             .flex_1()
             .min_h_0()
@@ -521,7 +685,7 @@ mod tests {
         assert!(!pages.show_overview(35.));
         assert!(pages.show_overview(42.));
         pages.density = 2;
-        assert!(!pages.show_overview(42.));
+        assert!(!pages.show_overview(46.));
         pages.overview = 1;
         assert!(pages.show_overview(35.));
         pages.overview = 2;

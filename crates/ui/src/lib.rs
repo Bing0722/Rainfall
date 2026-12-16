@@ -3,12 +3,13 @@ mod command;
 mod copy;
 mod downloads;
 mod draft;
+mod hero;
 mod list;
 mod pages;
 pub mod theme;
 mod traffic;
 pub use list::TaskList;
-use rainfall_app::{Controller, Fault, Feed, Release, Row, TaskState, Update};
+use rainfall_app::{Controller, Fault, Feed, REFRESH_INTERVALS, Release, Row, TaskState, Update};
 
 use copy as t;
 use gpui_kit::{
@@ -127,6 +128,7 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                 let mut failed = controller.settings_failed();
                 let mut release = controller.release();
                 let mut last_sample = std::time::Instant::now();
+                let mut last_ui_tick = last_sample;
                 loop {
                     #[cfg(feature = "desktop-test")]
                     if _exit_on_terminal && matches!(&action, Action::Update(Update::Changed {row, ..}) if matches!(row.state(), TaskState::Completed | TaskState::Failed)) {
@@ -196,24 +198,41 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                     }
                     let now = std::time::Instant::now();
                     let elapsed = now.duration_since(last_sample);
+                    let mut sampled = false;
                     if elapsed >= traffic::PERIOD {
                         last_sample = now;
+                        sampled = cx.update(|cx| {
+                            cx.global_mut::<traffic::History>().sample(
+                                now,
+                                elapsed,
+                                desktop.written_bytes(),
+                            )
+                        });
+                    }
+                    let refresh_period =
+                        std::time::Duration::from_millis(u64::from(controller.preferences().refresh_ms));
+                    if sampled || now.duration_since(last_ui_tick) >= refresh_period {
+                        last_ui_tick = now;
                         cx.update(|cx| {
                             let status = controller.release();
-                            let changed = failed != controller.settings_failed() || status != release;
+                            let changed =
+                                failed != controller.settings_failed() || status != release;
                             release = status;
                             failed = controller.settings_failed();
-                            if (cx.global_mut::<traffic::History>().sample(now, elapsed, desktop.written_bytes()) || changed)
-                                && let Some((_, shell)) = &current
-                            {
-                                shell.update(cx, |_, cx| cx.notify());
+                            if let Some((_, shell)) = &current {
+                                let frozen = shell.read(cx).is_refresh_frozen();
+                                if changed || (sampled && !frozen) {
+                                    shell.update(cx, |_, cx| cx.notify());
+                                }
                             }
                         });
                     }
+                    let next_sample = traffic::PERIOD.saturating_sub(last_sample.elapsed());
+                    let next_tick = refresh_period.saturating_sub(last_ui_tick.elapsed());
                     action = desktop
                         .next_action(
                             cx.background_executor()
-                                .timer(traffic::PERIOD.saturating_sub(last_sample.elapsed())),
+                                .timer(next_sample.min(next_tick).max(std::time::Duration::from_millis(50))),
                         )
                         .await;
                 }
@@ -232,6 +251,10 @@ struct Shell {
     controller: Controller,
     fault: Option<Fault>,
     ready: bool,
+    refresh_paused: bool,
+    ctrl_frozen: bool,
+    frozen_history: Option<traffic::History>,
+    deferred_updates: Vec<Update>,
 }
 
 impl Shell {
@@ -298,22 +321,204 @@ impl Shell {
             controller,
             fault: None,
             ready: false,
-
+            refresh_paused: false,
+            ctrl_frozen: false,
+            frozen_history: None,
+            deferred_updates: Vec::new(),
             pages,
         }
+    }
+
+    pub(crate) fn is_refresh_frozen(&self) -> bool {
+        self.refresh_paused || self.ctrl_frozen
+    }
+
+    pub(crate) fn effective_history<'a>(&'a self, cx: &'a App) -> &'a traffic::History {
+        self.frozen_history
+            .as_ref()
+            .unwrap_or_else(|| cx.global::<traffic::History>())
+    }
+
+    fn sync_freeze_state(&mut self, was_frozen: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let now_frozen = self.is_refresh_frozen();
+        if !was_frozen && now_frozen {
+            self.frozen_history = Some(cx.global::<traffic::History>().clone());
+            cx.notify();
+        } else if was_frozen && !now_frozen {
+            self.frozen_history = None;
+            self.flush_frozen_updates(w, cx);
+            cx.notify();
+        }
+    }
+
+    fn toggle_refresh_pause(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let was_frozen = self.is_refresh_frozen();
+        self.refresh_paused = !self.refresh_paused;
+        self.sync_freeze_state(was_frozen, w, cx);
+    }
+
+    fn cycle_refresh_interval(&mut self, cx: &mut Context<Self>) {
+        let current = self.controller.preferences().refresh_ms;
+        let ix = REFRESH_INTERVALS
+            .iter()
+            .position(|&ms| ms == current)
+            .unwrap_or(1);
+        let next = REFRESH_INTERVALS[(ix + 1) % REFRESH_INTERVALS.len()];
+        self.controller.configure(|p| p.refresh_ms = next);
+        cx.notify();
     }
 
     fn clear(&mut self, _: &ClearSearch, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         self.focus.focus(window, cx);
     }
+
+    fn render_header(&self, q: &list::QueueSummary, cx: &Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let palette = *cx.global::<theme::Palette>();
+        let muted = theme.muted_foreground;
+        let active = q.active_transfers > 0;
+        TitleBar::new().h_11().child(
+            h_flex()
+                .flex_1()
+                .px_3()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_2()
+                        .child(
+                            Icon::new(Glyph::CloudRain)
+                                .size_5()
+                                .text_color(theme.chart_1),
+                        )
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(t::APP))
+                        .child(div().size_1p5().flex_none().rounded_full().bg(if active {
+                            palette.live_dot
+                        } else {
+                            theme.muted
+                        }))
+                        .when(active && q.total_speed > 0, |row| {
+                            row.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.secondary_foreground)
+                                    .truncate()
+                                    .child(list::rate(q.total_speed)),
+                            )
+                        }),
+                )
+                .child(
+                    TabBar::new("main-navigation")
+                        .segmented()
+                        .small()
+                        .flex_none()
+                        .selected_index(self.pages.current)
+                        .children(t::PAGES)
+                        .on_click(
+                            cx.listener(|this, index: &usize, w, cx| this.navigate(*index, w, cx)),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .justify_end()
+                        .gap_1p5()
+                        .child(
+                            div().w_48().min_w_0().child(
+                                Input::new(&self.search)
+                                    .xsmall()
+                                    .cleanable(true)
+                                    .prefix(Icon::new(Glyph::Search).xsmall().text_color(muted))
+                                    .suffix(div().text_xs().text_color(muted).child("Ctrl+F")),
+                            ),
+                        )
+                        .child(self.quick_appearance_popover(cx)),
+                ),
+        )
+    }
+
+    fn render_footer(&self, cx: &Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let border = theme.border;
+        let edition = if self.controller.is_portable() {
+            t::EDITION_PORTABLE
+        } else {
+            t::EDITION_STANDARD
+        };
+        let limit = cx.global::<pages::Limits>().rate();
+        let frozen = self.is_refresh_frozen();
+        let refresh_text = if frozen {
+            t::REFRESH_PAUSED
+        } else {
+            t::refresh_every(self.controller.preferences().refresh_ms)
+        };
+        h_flex()
+            .h_7()
+            .flex_none()
+            .px_5()
+            .justify_between()
+            .gap_3()
+            .border_t_1()
+            .border_color(border)
+            .text_xs()
+            .text_color(muted)
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .gap_3()
+                    .child(concat!("v", env!("CARGO_PKG_VERSION")))
+                    .child(edition)
+                    .child(t::global_limit_status(limit))
+                    .when_some(
+                        pages::release_link(self.controller.release()),
+                        |bar, link| bar.child(link),
+                    )
+                    .when_some(self.fault, |view, e| {
+                        view.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(theme.danger)
+                                .child(t::fault(e)),
+                        )
+                    }),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .child(
+                        Button::new("refresh-interval")
+                            .ghost()
+                            .xsmall()
+                            .label(refresh_text)
+                            .when(frozen, |b| b.text_color(theme.warning))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.cycle_refresh_interval(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("toggle-refresh-pause")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(if frozen { Glyph::Play } else { Glyph::Pause }))
+                            .accessibility_label(t::PAUSE_REFRESH_HINT)
+                            .tooltip(t::PAUSE_REFRESH_HINT)
+                            .on_click(cx.listener(|this, _, w, cx| {
+                                this.toggle_refresh_pause(w, cx);
+                            })),
+                    ),
+            )
+    }
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
-        let border = cx.theme().border;
-        let metrics = self.table.read(cx).delegate().list.summary();
+        let q = self.table.read(cx).delegate().list.queue_summary();
         v_flex()
             .size_full()
             .key_context("Rainfall")
@@ -322,6 +527,18 @@ impl Render for Shell {
             .text_color(cx.theme().foreground)
             .font_features(theme::tabular())
             .text_sm()
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, w, cx| {
+                let hold_ctrl = event.modifiers.control
+                    && !event.modifiers.alt
+                    && !event.modifiers.shift
+                    && !event.modifiers.platform
+                    && this.pages.current != 2;
+                if this.ctrl_frozen != hold_ctrl {
+                    let was_frozen = this.is_refresh_frozen();
+                    this.ctrl_frozen = hold_ctrl;
+                    this.sync_freeze_state(was_frozen, w, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &FocusDownloads, w, cx| this.focus_downloads(w, cx)))
             .on_action(cx.listener(|this, _: &PauseVisible, w, cx| this.batch(true, w, cx)))
             .on_action(cx.listener(|this, _: &ResumeVisible, w, cx| this.batch(false, w, cx)))
@@ -392,82 +609,24 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &FilterAbnormal, _, cx| {
                 this.set_status_filter(list::StatusFilter::Abnormal, cx)
             }))
-            .child(
-                TitleBar::new().h_12().child(
+            .child(self.render_header(&q, cx))
+            .when(self.pages.current == 0, |shell| {
+                shell.child(
                     h_flex()
-                        .flex_1()
-                        .px_3()
-                        .child(
-                            h_flex()
-                                .flex_1()
-                                .gap_2()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(
-                                    Icon::new(Glyph::CloudRain)
-                                        .size_6()
-                                        .text_color(cx.theme().link),
-                                )
-                                .child(t::APP),
-                        )
-                        .child(
-                            div().w_80().child(
-                                Input::new(&self.search)
-                                    .small()
-                                    .cleanable(true)
-                                    .prefix(Icon::new(Glyph::Search).small().text_color(muted))
-                                    .suffix(div().text_xs().text_color(muted).child("Ctrl+F")),
-                            ),
-                        )
-                        .child(div().flex_1()),
-                ),
-            )
-            .child(
-                h_flex()
-                    .px_4()
-                    .h_10()
-                    .flex_none()
-                    .gap_4()
-                    .child(
-                        TabBar::new("navigation")
-                            .underline()
-                            .w_48()
-                            .flex_none()
-                            .selected_index(self.pages.current)
-                            .children(t::PAGES)
-                            .on_click(cx.listener(|this, index: &usize, w, cx| {
-                                this.navigate(*index, w, cx)
-                            })),
-                    )
-                    .child(div().flex_1())
-                    .when(self.pages.current == 0, |bar| {
-                        bar.child(self.filter_pills(cx))
-                            .child(self.download_controls(cx))
-                    }),
-            )
+                        .px_5()
+                        .h_9()
+                        .flex_none()
+                        .justify_between()
+                        .gap_4()
+                        .child(self.filter_pills(window, cx))
+                        .child(self.download_controls(window, cx)),
+                )
+            })
             .child(match self.pages.current {
                 1 => self.statistics(cx).into_any_element(),
                 2 => self.settings(cx).into_any_element(),
                 _ => self.downloads(window, cx).into_any_element(),
             })
-            .child(
-                h_flex()
-                    .h_8()
-                    .px_4()
-                    .gap_4()
-                    .border_t_1()
-                    .border_color(border)
-                    .text_xs()
-                    .text_color(muted)
-                    .child(concat!("v", env!("CARGO_PKG_VERSION")))
-                    .when_some(
-                        pages::release_link(self.controller.release()),
-                        |bar, link| bar.child(link),
-                    )
-                    .child(t::active_count(metrics.0))
-                    .child(t::total_speed(metrics.2))
-                    .when_some(self.fault, |view, e| {
-                        view.child(div().text_color(cx.theme().danger).child(t::fault(e)))
-                    }),
-            )
+            .child(self.render_footer(cx))
     }
 }

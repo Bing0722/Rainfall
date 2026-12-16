@@ -8,6 +8,10 @@ pub const APPEARANCE: &str = "外观";
 pub const SCOPE: &str = "更改立即生效并自动保存。";
 pub const THEME: &str = "主题";
 pub const THEMES: [&str; 4] = ["跟随系统", "素瓷浅色", "曜石暗色", "经典岩青"];
+pub const BACKDROP: &str = "窗口材质";
+pub const BACKDROPS: [&str; 3] = ["纯色", "云母", "深云母"];
+pub const QUICK_SETTINGS: &str = "外观与限速速调";
+pub const OPEN_FULL_SETTINGS: &str = "打开完整设置…";
 pub const DENSITY: &str = "表格密度";
 pub const DENSITIES: [&str; 3] = ["紧凑", "标准", "舒适"];
 pub const OVERVIEW: &str = "概况带";
@@ -105,8 +109,26 @@ pub fn restart_title(name: &str) -> String {
 pub fn active_count(n: usize) -> String {
     format!("{n} 个进行中")
 }
-pub fn total_speed(speed: i64) -> String {
-    format!("总速度 {}", super::list::rate(speed))
+pub const HERO_OVERVIEW: &str = "传输总览";
+pub const HERO_VELOCITY: &str = "实时速率";
+pub const QUEUE_IDLE: &str = "队列空闲";
+pub const SWAP_VELOCITY: &str = "点击切换实时总速度与峰值速度";
+pub fn unknown_count(n: usize) -> String {
+    format!("+{n} 个未知大小")
+}
+pub const EDITION_PORTABLE: &str = "轻量版";
+pub const EDITION_STANDARD: &str = "普通版";
+pub const REFRESH_PAUSED: &str = "已暂停刷新";
+pub const PAUSE_REFRESH_HINT: &str = "暂停或恢复界面刷新（按住 Ctrl 可临时冻结）";
+pub fn refresh_every(ms: u16) -> &'static str {
+    match ms {
+        500 => "每 0.5 秒刷新",
+        2000 => "每 2 秒刷新",
+        _ => "每 1 秒刷新",
+    }
+}
+pub fn global_limit_status(rate: &str) -> String {
+    format!("{GLOBAL_RATE}：{rate}")
 }
 pub fn fault(f: Fault) -> &'static str {
     match f {

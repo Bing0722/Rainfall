@@ -136,8 +136,13 @@ pub(super) struct Downloads {
     widths: [Pixels; 6],
 }
 
+fn stage_table_width(viewport: Pixels, rem: Pixels) -> Pixels {
+    // Stage uses `px_5()` (`2.5 rem` total horizontal gutter) + `2px` card border.
+    (viewport - rem * 2.5 - px(2.)).max(rem * 28.75)
+}
+
 fn widths(available: Pixels, rem: Pixels) -> [Pixels; 6] {
-    let fixed = rem * 24.75;
+    let fixed = rem * 25.5;
     let flexible = (available - fixed).max(rem * 28.75);
     let name = flexible * (220. / 460.);
     [
@@ -146,18 +151,19 @@ fn widths(available: Pixels, rem: Pixels) -> [Pixels; 6] {
         flexible - name,
         rem * 6.5,
         rem * 5.,
-        rem * 7.25,
+        rem * 8.,
     ]
 }
 
 impl Downloads {
     pub(super) fn new(window: &Window, shell: WeakEntity<Shell>) -> Self {
+        let rem = window.rem_size();
         Self {
             list: TaskList::default(),
             shell,
             loaded: false,
             failed: false,
-            widths: widths(window.viewport_size().width, window.rem_size()),
+            widths: widths(stage_table_width(window.viewport_size().width, rem), rem),
         }
     }
 }
@@ -252,28 +258,17 @@ impl TableDelegate for Downloads {
                 .gap_2()
                 .overflow_hidden()
                 .w_full()
-                .child(Icon::new(Glyph::File).small())
+                .child(
+                    Icon::new(Glyph::File)
+                        .small()
+                        .text_color(cx.theme().secondary_foreground),
+                )
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
                         .child(row.name().to_owned()),
-                )
-                .child(
-                    Button::new(("task-details", id as u64))
-                        .ghost()
-                        .small()
-                        .icon(Icon::new(Glyph::CircleAlert))
-                        .tooltip(t::DETAIL_HINT)
-                        .accessibility_label(format!("{} · {}", t::DETAILS, row.name()))
-                        .on_click({
-                            let shell = self.shell.clone();
-                            move |_, w, cx| {
-                                cx.stop_propagation();
-                                let _ = shell.update(cx, |this, cx| this.open_details(id, w, cx));
-                            }
-                        }),
                 )
                 .into_any_element(),
             1 => text(
@@ -327,16 +322,57 @@ impl TableDelegate for Downloads {
                     Canceled => Glyph::X,
                 };
                 h_flex()
+                    .w_full()
+                    .justify_between()
                     .gap_1()
-                    .when(row.state() == Downloading, |v| {
-                        v.text_color(cx.theme().chart_2)
-                    })
-                    .when(
-                        row.error().is_some() || row.local() != rainfall_app::LocalFile::Normal,
-                        |v| v.text_color(cx.theme().danger),
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .gap_1p5()
+                            .when(row.state() == Downloading, |v| {
+                                v.text_color(cx.theme().info)
+                            })
+                            .when(
+                                row.state() == Completed
+                                    && row.local() == rainfall_app::LocalFile::Normal,
+                                |v| v.text_color(cx.theme().success),
+                            )
+                            .when(row.state() == WaitingRetry, |v| {
+                                v.text_color(cx.theme().warning)
+                            })
+                            .when(row.state() == Queued, |v| v.text_color(cx.theme().yellow))
+                            .when(row.state() == Verifying, |v| {
+                                v.text_color(cx.theme().magenta)
+                            })
+                            .when(
+                                row.error().is_some()
+                                    || row.local() != rainfall_app::LocalFile::Normal,
+                                |v| v.text_color(cx.theme().danger),
+                            )
+                            .child(Icon::new(icon).small())
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(self.list.status(i).unwrap_or_default()),
+                            ),
                     )
-                    .child(Icon::new(icon).small())
-                    .child(self.list.status(i).unwrap_or_default())
+                    .child(
+                        Button::new(("task-details", id as u64))
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(Glyph::Info))
+                            .tooltip(t::DETAIL_HINT)
+                            .accessibility_label(format!("{} · {}", t::DETAILS, row.name()))
+                            .on_click({
+                                let shell = self.shell.clone();
+                                move |_, w, cx| {
+                                    cx.stop_propagation();
+                                    let _ =
+                                        shell.update(cx, |this, cx| this.open_details(id, w, cx));
+                                }
+                            }),
+                    )
                     .into_any_element()
             }
         }
@@ -411,93 +447,28 @@ fn new_button(id: &'static str) -> Button {
         .on_click(|_, w, cx| w.dispatch_action(Box::new(NewDownload), cx))
 }
 
-fn overview(summary: (usize, usize, i64), cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let series = cx.global::<traffic::History>().recent();
-    let metrics = [
-        (theme.cyan, t::ACTIVE, summary.0.to_string()),
-        (theme.yellow, t::QUEUED, summary.1.to_string()),
-        (theme.chart_2, t::SPEED, list::rate(summary.2)),
-        (
-            theme.green,
-            t::LIMIT,
-            cx.global::<pages::Limits>().rate().into(),
-        ),
-    ];
-    h_flex()
-        .mx_4()
-        .my_2()
-        .flex_none()
-        .items_stretch()
-        .border_1()
-        .border_color(theme.border)
-        .rounded_lg()
-        .bg(theme.group_box)
-        .children(metrics.map(|(color, label, value)| {
-            let speed = label == t::SPEED;
-            let plot = speed && series.has_data();
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .when(speed, |v| v.flex_grow(2.))
-                .when(label != t::ACTIVE, |v| {
-                    v.border_l_1().border_color(theme.border)
-                })
-                .gap_1()
-                .px_4()
-                .py_2()
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .text_color(theme.muted_foreground)
-                        .text_xs()
-                        .child(div().size_1p5().flex_none().rounded_full().bg(color))
-                        .child(label)
-                        .when(plot, |v| v.child(div().flex_1()).child(t::RECENT)),
-                )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .h_8()
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_2xl()
-                                .when(speed, |v| v.min_w(rems(9.)))
-                                .child(value),
-                        )
-                        .when(plot, |v| {
-                            v.child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h_full()
-                                    .overflow_hidden()
-                                    .child(series.graph(true, cx)),
-                            )
-                        }),
-                )
-        }))
-}
-
 impl Shell {
     pub(super) fn resize(&mut self, w: &Window, cx: &mut Context<Self>) {
-        let available = w.viewport_size().width;
+        let rem = w.rem_size();
+        let available = stage_table_width(w.viewport_size().width, rem);
         self.table.update(cx, |table, cx| {
-            table.delegate_mut().widths = widths(available, w.rem_size());
+            table.delegate_mut().widths = widths(available, rem);
             table.refresh(cx);
             cx.notify();
         });
         cx.notify();
     }
 
-    pub(super) fn filter_pills(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn filter_pills(&self, w: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let compact = w.viewport_size().width < w.rem_size() * 58.;
         let delegate = self.table.read(cx).delegate();
         let active_ix = delegate.list.status_filter().index();
         let counts = delegate.list.queue_summary().counts;
         let labels = list::StatusFilter::ALL.map(|f| {
             let count = counts[f.index()];
-            if count > 0 || f == list::StatusFilter::All {
+            if (!compact && (count > 0 || f == list::StatusFilter::All))
+                || (compact && (f.index() == active_ix || count > 0))
+            {
                 format!("{} {count}", f.label())
             } else {
                 f.label().to_owned()
@@ -513,7 +484,11 @@ impl Shell {
             }))
     }
 
-    pub(super) fn download_controls(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn download_controls(&self, w: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let width = w.viewport_size().width;
+        let rem = w.rem_size();
+        let icon_only_secondary = width < rem * 68.;
+        let icon_only_new = width < rem * 54.;
         let selected = self.selected(cx);
         let avail = RowAvailability::evaluate(self.ready, selected.as_ref());
         let list_avail =
@@ -522,13 +497,23 @@ impl Shell {
         let downloads_dir = self.controller.downloads();
         h_flex()
             .gap_1()
-            .child(new_button("new").small().disabled(!self.ready))
+            .child(
+                Button::new("new")
+                    .small()
+                    .icon(Icon::new(Glyph::Plus))
+                    .when(!icon_only_new, |b| b.label(t::NEW))
+                    .accessibility_label(t::NEW)
+                    .tooltip(t::NEW_HINT)
+                    .disabled(!self.ready)
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(NewDownload), cx)),
+            )
             .child(
                 Button::new("pause")
                     .ghost()
                     .small()
                     .icon(Icon::new(Glyph::Pause))
-                    .label(t::PAUSE)
+                    .when(!icon_only_secondary, |b| b.label(t::PAUSE))
+                    .accessibility_label(t::PAUSE)
                     .tooltip(t::CONTROLS)
                     .disabled(!avail.pause)
                     .on_click(cx.listener(|this, _, w, cx| this.command(true, w, cx))),
@@ -538,7 +523,8 @@ impl Shell {
                     .ghost()
                     .small()
                     .icon(Icon::new(Glyph::Play))
-                    .label(avail.resume_label)
+                    .when(!icon_only_secondary, |b| b.label(avail.resume_label))
+                    .accessibility_label(avail.resume_label)
                     .tooltip(t::CONTROLS)
                     .disabled(!avail.resume)
                     .on_click(cx.listener(|this, _, w, cx| this.command(false, w, cx))),
@@ -548,7 +534,8 @@ impl Shell {
                     .ghost()
                     .small()
                     .icon(Icon::new(Glyph::Trash))
-                    .label(t::REMOVE)
+                    .when(!icon_only_secondary, |b| b.label(t::REMOVE))
+                    .accessibility_label(t::REMOVE)
                     .disabled(!avail.remove)
                     .on_click(cx.listener(|this, _, w, cx| this.remove_record(w, cx))),
             )
@@ -621,21 +608,29 @@ impl Shell {
     }
 
     pub(super) fn downloads(&self, w: &Window, cx: &Context<Self>) -> impl IntoElement {
-        let border = cx.theme().border;
         let selected = self.selected(cx);
-        let summary = self.table.read(cx).delegate().list.summary();
+        let q = self.table.read(cx).delegate().list.queue_summary();
         let muted = cx.theme().muted_foreground;
-        let show = self
-            .pages
-            .show_overview(w.viewport_size().height / w.rem_size());
+        let show = hero::hero_fits_height(&self.pages, w.viewport_size().height / w.rem_size());
         v_flex()
             .flex_1()
             .min_h_0()
+            .px_5()
+            .pb_3()
+            .gap_3()
+            .when(show, |view| view.child(self.render_hero_band(&q, w, cx)))
             .when_some(selected.as_ref().and_then(Row::error), |v, e| {
                 v.child(
-                    div()
-                        .px_4()
+                    h_flex()
+                        .gap_2()
+                        .px_3()
+                        .py_1p5()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(cx.theme().danger)
+                        .text_xs()
                         .text_color(cx.theme().danger)
+                        .child(Icon::new(Glyph::CircleAlert).xsmall())
                         .child(t::failure(e)),
                 )
             })
@@ -643,15 +638,24 @@ impl Shell {
                 selected
                     .as_ref()
                     .is_some_and(|r| r.state() == TaskState::Downloading && !r.resumable()),
-                |v| v.child(div().px_4().text_color(muted).child(t::NON_RESUMABLE)),
+                |v| {
+                    v.child(
+                        h_flex()
+                            .gap_2()
+                            .px_3()
+                            .py_1()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(Icon::new(Glyph::Info).xsmall())
+                            .child(t::NON_RESUMABLE),
+                    )
+                },
             )
-            .when(show, |view| view.child(overview(summary, cx)))
             .child(
-                h_flex()
+                hero::whisper_card(cx)
                     .flex_1()
                     .min_h_0()
-                    .border_t_1()
-                    .border_color(border)
+                    .overflow_hidden()
                     .child(
                         div()
                             .id("downloads-table-stage")
@@ -1059,6 +1063,21 @@ impl Shell {
     }
 
     pub(super) fn apply(&mut self, event: Update, w: &mut Window, cx: &mut Context<Self>) {
+        if self.is_refresh_frozen() && matches!(&event, Update::Changed { created: false, .. }) {
+            self.deferred_updates.push(event);
+            return;
+        }
+        self.apply_immediate(event, w, cx);
+    }
+
+    pub(super) fn flush_frozen_updates(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let pending = std::mem::take(&mut self.deferred_updates);
+        for event in pending {
+            self.apply_immediate(event, w, cx);
+        }
+    }
+
+    fn apply_immediate(&mut self, event: Update, w: &mut Window, cx: &mut Context<Self>) {
         let mut id = self.selected(cx).map(|r| r.id());
         let mut created = false;
         match &event {
