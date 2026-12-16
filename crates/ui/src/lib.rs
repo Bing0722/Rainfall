@@ -4,6 +4,7 @@ mod downloads;
 mod draft;
 mod list;
 mod pages;
+pub mod theme;
 mod traffic;
 pub use list::TaskList;
 use rainfall_app::{Controller, Fault, Feed, Release, Row, TaskState, Update};
@@ -101,6 +102,7 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                 [t::APP, t::RESTORE, t::EXIT],
                 [rgb.r, rgb.g, rgb.b].map(|c| (c * 255.).round() as u8),
             );
+            cx.set_global(theme::Palette::default());
             cx.set_global(traffic::History::default());
             let p=controller.preferences();cx.set_global(pages::Limits::new(desktop.has_tray(),&p));
             if desktop.has_tray() && p.keep {
@@ -230,8 +232,9 @@ impl Shell {
         });
         cx.subscribe(&repository, |_, _, _: &InputEvent, cx| cx.notify())
             .detach();
-        let pages = pages::Pages::restored(&controller.preferences());
-        pages.sync_theme(window, cx);
+        let prefs = controller.preferences();
+        let pages = pages::Pages::restored(&prefs);
+        theme::sync(&prefs, window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t::SEARCH));
@@ -271,8 +274,10 @@ impl Shell {
         .detach();
         cx.observe_window_bounds(window, |this, window, cx| this.resize(window, cx))
             .detach();
-        cx.observe_window_appearance(window, |this, w, cx| this.pages.sync_theme(w, cx))
-            .detach();
+        cx.observe_window_appearance(window, |this, w, cx| {
+            theme::sync(&this.controller.preferences(), w, cx)
+        })
+        .detach();
         Self {
             focus,
             repository,
@@ -304,6 +309,7 @@ impl Render for Shell {
             .track_focus(&self.focus)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            .font_features(theme::tabular())
             .text_sm()
             .on_action(cx.listener(|this, _: &FocusDownloads, w, cx| this.focus_downloads(w, cx)))
             .on_action(cx.listener(|this, _: &PauseVisible, w, cx| this.batch(true, w, cx)))

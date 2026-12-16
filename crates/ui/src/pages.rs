@@ -1,5 +1,5 @@
 use super::*;
-use component::{Selectable, Theme, ThemeMode};
+use component::Selectable;
 
 #[derive(Default)]
 pub(super) struct Pages {
@@ -18,13 +18,6 @@ impl Pages {
             density: p.density,
             overview: p.overview,
             ..Self::default()
-        }
-    }
-    pub(super) fn sync_theme(&self, w: &mut Window, cx: &mut App) {
-        match self.theme {
-            1 => Theme::change(ThemeMode::Light, Some(w), cx),
-            2 => Theme::change(ThemeMode::Dark, Some(w), cx),
-            _ => Theme::sync_system_appearance(Some(w), cx),
         }
     }
 
@@ -379,8 +372,11 @@ impl Shell {
                                         .selected_index(self.pages.theme)
                                         .on_click(cx.listener(|this, i: &usize, w, cx| {
                                             this.pages.theme = *i;
-                                            this.controller.configure(|p| p.theme = *i);
-                                            this.pages.sync_theme(w, cx);
+                                            this.controller.configure(|p| {
+                                                p.theme = *i;
+                                                p.palette = None;
+                                            });
+                                            theme::sync(&this.controller.preferences(), w, cx);
                                             cx.notify();
                                         })),
                                 ),
