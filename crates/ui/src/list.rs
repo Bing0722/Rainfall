@@ -252,6 +252,32 @@ impl TaskList {
         }
         s
     }
+
+    pub(super) fn top_transfers(&self, limit: usize) -> Vec<Row> {
+        let mut items: Vec<Row> = self
+            .rows
+            .values()
+            .filter(|r| r.downloaded() > 0)
+            .cloned()
+            .collect();
+        items.sort_by_key(|r| (std::cmp::Reverse(r.downloaded()), std::cmp::Reverse(r.id())));
+        items.truncate(limit);
+        items
+    }
+
+    pub(super) fn active_segment_count(&self) -> usize {
+        self.rows
+            .values()
+            .filter(|r| r.state() == TaskState::Downloading)
+            .map(|r| {
+                r.segments()
+                    .iter()
+                    .filter(|s| s.end.is_none_or(|end| s.committed_offset < end))
+                    .count()
+                    .max(1)
+            })
+            .sum()
+    }
 }
 
 pub(super) fn bytes(n: i64) -> String {

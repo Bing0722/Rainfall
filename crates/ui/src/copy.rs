@@ -21,9 +21,10 @@ pub fn no_samples(range: usize) -> String {
     format!("最近 {} 没有下载数据", RANGES[range])
 }
 pub const SHORTCUTS: &str = "快捷键";
-pub const KEYS: [(&str, &str); 15] = [
+pub const KEYS: [(&str, &str); 17] = [
     ("切换页面", "Ctrl+1 / 2 / 3"),
     ("上一页 / 下一页", "Ctrl+Shift+Tab / Ctrl+Tab"),
+    ("按状态筛选任务", "Alt+1 .. 5"),
     (NEW, "Ctrl+N"),
     (SEARCH, "Ctrl+F"),
     (DETAILS, "Ctrl+I"),
@@ -31,6 +32,7 @@ pub const KEYS: [(&str, &str); 15] = [
     ("聚焦下载列表", "F6"),
     ("暂停可见任务", "Ctrl+Shift+P"),
     ("继续可续传的暂停任务", "F5"),
+    ("临时冻结界面刷新", "按住 Ctrl"),
     (COPY_URL, "Ctrl+C"),
     (OPEN_FILE, "Enter"),
     (REVEAL, "Ctrl+Enter"),
@@ -230,6 +232,36 @@ pub const NETWORK: &str = "下载流量";
 pub const RECENT: &str = "近 60 秒";
 pub const NOW: &str = "现在";
 pub const SAMPLING: &str = "正在采集下载速度…";
+pub const SAMPLING_POLICY: &str = "每秒单调时钟采样 · 最长保留 24 小时";
+pub const CONCURRENCY_TITLE: &str = "并发活跃度";
+pub const PER_TASK_AVERAGE: &str = "单任务均速";
+pub const ACTIVE_SEGMENTS: &str = "活跃分段流";
+pub const TOP_TRANSFERS_TITLE: &str = "流量归因排行";
+pub const TOP_TRANSFERS_EMPTY: &str = "尚无已落盘的任务流量";
+pub const UI_SCALE: &str = "界面缩放";
+pub const SCALE_OPTIONS: [&str; 6] = ["80%", "90%", "100%", "110%", "125%", "150%"];
+pub const SCALE_VALUES: [u8; 6] = [80, 90, 100, 110, 125, 150];
+pub const BASE_FONT_SIZE: &str = "基准字号";
+pub const FONT_SIZE_OPTIONS: [&str; 6] = ["12", "13", "14", "15", "16", "18"];
+pub const FONT_SIZE_VALUES: [u8; 6] = [12, 13, 14, 15, 16, 18];
+pub const REFRESH_RATE_LABEL: &str = "刷新频率";
+pub const REFRESH_OPTIONS: [&str; 3] = ["0.5 秒", "1 秒", "2 秒"];
+pub const PALETTE_CARD_TITLE: &str = "五种子派生色板与分享码";
+pub const PALETTE_CARD_HINT: &str =
+    "微调 5 个核心种子色自动派生表面、发丝线与图表色阶，支持导入 RF1 / TM1 / TM2 主题短码。";
+pub const SEED_ACCENT: &str = "交互强调色";
+pub const SEED_CHART: &str = "图表与分段色";
+pub const SEED_BG: &str = "窗口主背景";
+pub const SEED_TEXT: &str = "主前景色";
+pub const SEED_MUTED: &str = "次要说明色";
+pub const SEED_LABELS: [&str; 5] = [SEED_ACCENT, SEED_CHART, SEED_BG, SEED_TEXT, SEED_MUTED];
+pub const RESET_SEED: &str = "重置";
+pub const RESET_PALETTE: &str = "恢复预设色板";
+pub const SHARE_CODE_LABEL: &str = "主题分享码";
+pub const COPY_CODE: &str = "复制短码";
+pub const APPLY_CODE: &str = "应用短码";
+pub const CODE_UNSUPPORTED: &str = "不支持的短码版本，请使用 RF1、TM1 或 TM2 短码。";
+pub const CODE_INVALID: &str = "短码格式无效，示例：RF1-B7EAD4-73BDF5-303438-EEF5FB-A3ADBB";
 pub fn elapsed(seconds: u64) -> String {
     if seconds == 0 {
         return NOW.into();

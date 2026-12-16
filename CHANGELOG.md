@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.6.43] - 2026-12-17
+
+- feat(ui): 重构分带统计仪表盘与五种子调色设置页
+
+变更文件：新增 0、修改 8、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/list.rs`
+- 修改 `crates/ui/src/pages.rs`
+
 ## [0.6.42] - 2026-12-17
 
 - feat(ui): 任务详情改为右侧非模态抽屉并展示分段与校验事实

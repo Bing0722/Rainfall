@@ -248,6 +248,7 @@ struct Shell {
     search: Entity<InputState>,
     table: Entity<TableState<downloads::Downloads>>,
     draft: draft::Draft,
+    customizer: pages::Customizer,
     pages: pages::Pages,
     controller: Controller,
     fault: Option<Fault>,
@@ -319,15 +320,18 @@ impl Shell {
         cx.observe_window_bounds(window, |this, window, cx| this.resize(window, cx))
             .detach();
         cx.observe_window_appearance(window, |this, w, cx| {
-            theme::sync(&this.controller.preferences(), w, cx)
+            theme::sync(&this.controller.preferences(), w, cx);
+            this.customizer.sync_from_active(w, cx);
         })
         .detach();
+        let customizer = pages::Customizer::new(window, cx);
         Self {
             focus,
             repository,
             search,
             table,
             draft: draft::Draft::new(window, cx, controller.clone()),
+            customizer,
             controller,
             fault: None,
             ready: false,
@@ -637,8 +641,11 @@ impl Render for Shell {
                         .child(self.download_controls(window, cx)),
                 )
             })
+            .when(self.pages.current == 1, |shell| {
+                shell.child(self.statistics_subbar(cx))
+            })
             .child(match self.pages.current {
-                1 => self.statistics(cx).into_any_element(),
+                1 => self.statistics(window, cx).into_any_element(),
                 2 => self.settings(cx).into_any_element(),
                 _ => self.downloads(window, cx).into_any_element(),
             })
