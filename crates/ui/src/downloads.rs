@@ -613,6 +613,7 @@ impl Shell {
         let muted = cx.theme().muted_foreground;
         let show = hero::hero_fits_height(&self.pages, w.viewport_size().height / w.rem_size());
         v_flex()
+            .relative()
             .flex_1()
             .min_h_0()
             .px_5()
@@ -684,191 +685,12 @@ impl Shell {
                             ),
                     ),
             )
+            .when_some(self.inspected_id, |stage, id| {
+                stage.child(self.render_inspector_drawer(id, cx))
+            })
     }
 }
 
-fn detail_percent(percent: f64) -> String {
-    format!("{:.1}%", (percent * 10.).floor() / 10.)
-}
-
-fn detail_field(label: &'static str, value: String, cx: &App) -> impl IntoElement {
-    h_flex()
-        .w_full()
-        .gap_3()
-        .items_start()
-        .child(
-            div()
-                .w_20()
-                .flex_none()
-                .text_color(cx.theme().muted_foreground)
-                .child(label),
-        )
-        .child(div().flex_1().min_w_0().child(value))
-}
-
-impl Shell {
-    pub(super) fn show_details(&mut self, _: &Details, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(row) = self.selected(cx) {
-            self.open_details(row.id(), w, cx);
-        }
-    }
-
-    fn open_details(&mut self, id: i64, w: &mut Window, cx: &mut Context<Self>) {
-        if self.pages.current != 0
-            || w.has_active_dialog(cx)
-            || self.table.read(cx).delegate().list.position(id).is_none()
-        {
-            return;
-        }
-        self.table.update(cx, |table, cx| {
-            select(table, Some(id), cx);
-            table.focus_handle(cx).focus(w, cx);
-        });
-        let table = self.table.clone();
-        let shell = cx.weak_entity();
-        w.open_dialog(cx, move |dialog, w, cx| {
-            let dialog = dialog.title(t::DETAILS).w(w.rem_size() * 34.);
-            let Some(row) = table.read(cx).delegate().list.by_id(id) else {
-                return dialog.child(t::GONE);
-            };
-            let progress = row.percent();
-            let total = row
-                .total()
-                .map(list::bytes)
-                .unwrap_or_else(|| t::UNKNOWN.into());
-            let speed = if row.speed() > 0 {
-                list::rate(row.speed())
-            } else {
-                t::UNKNOWN.into()
-            };
-            let muted = cx.theme().muted_foreground;
-            let status = t::status(row);
-            let path = row
-                .path()
-                .strip_prefix(r"\\?\")
-                .unwrap_or(row.path())
-                .to_owned();
-            let url = row.url().to_owned();
-            let current = row.clone();
-            let reveal = row.clone();
-            let shell = shell.clone();
-            dialog
-                .child(
-                    v_flex()
-                        .gap_3()
-                        .text_sm()
-                        .child(
-                            div()
-                                .text_lg()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(row.name().to_owned()),
-                        )
-                        .child(
-                            v_flex()
-                                .gap_2()
-                                .child(
-                                    h_flex()
-                                        .justify_between()
-                                        .child(status)
-                                        .when_some(progress, |v, p| v.child(detail_percent(p))),
-                                )
-                                .child(
-                                    Progress::new(("detail-progress", id as u64))
-                                        .loading(
-                                            progress.is_none()
-                                                && row.state() == TaskState::Downloading,
-                                        )
-                                        .value(progress.unwrap_or_default() as f32),
-                                ),
-                        )
-                        .child(
-                            v_flex()
-                                .gap_2()
-                                .child(detail_field(
-                                    t::TRANSFERRED,
-                                    format!("{} / {total}", list::bytes(row.downloaded())),
-                                    cx,
-                                ))
-                                .child(detail_field(t::CURRENT_RATE, speed, cx))
-                                .child(detail_field(t::REMAINING, list::eta(row), cx)),
-                        )
-                        .child(
-                            div()
-                                .border_t_1()
-                                .border_color(cx.theme().border)
-                                .pt_3()
-                                .child(detail_field(t::LOCATION, path, cx)),
-                        )
-                        .when_some(row.error(), |v, code| {
-                            v.child(div().text_color(cx.theme().danger).child(t::failure(code)))
-                        })
-                        .when(
-                            row.state() == TaskState::Downloading && !row.resumable(),
-                            |v| v.child(div().text_color(muted).child(t::NON_RESUMABLE)),
-                        ),
-                )
-                .footer(
-                    h_flex()
-                        .w_full()
-                        .gap_2()
-                        .child(
-                            Button::new("copy-address")
-                                .ghost()
-                                .label(t::COPY_URL)
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(url.clone()))
-                                }),
-                        )
-                        .child(div().flex_1())
-                        .when(row.target().is_some(), |v| {
-                            v.child(
-                                Button::new("reveal-file")
-                                    .outline()
-                                    .label(t::REVEAL)
-                                    .on_click(move |_, _, cx| open(&reveal, true, cx)),
-                            )
-                        })
-                        .when(row.can_open(), |v| {
-                            v.child(
-                                Button::new("open-file")
-                                    .outline()
-                                    .label(t::OPEN_FILE)
-                                    .on_click(move |_, _, cx| open(&current, false, cx)),
-                            )
-                        })
-                        .when(row.can_retry_now(), |v| {
-                            v.child(
-                                Button::new("retry-now")
-                                    .outline()
-                                    .label(t::RETRY_NOW)
-                                    .on_click(move |_, w, cx| {
-                                        let _ = shell.update(cx, |this, cx| {
-                                            if this
-                                                .table
-                                                .read(cx)
-                                                .delegate()
-                                                .list
-                                                .by_id(id)
-                                                .is_some_and(Row::can_retry_now)
-                                            {
-                                                this.fault =
-                                                    this.controller.resume(id, false).err();
-                                                w.close_dialog(cx);
-                                                cx.notify();
-                                            }
-                                        });
-                                    }),
-                            )
-                        })
-                        .child(
-                            Button::new("close-details")
-                                .label(t::CLOSE)
-                                .on_click(|_, w, cx| w.close_dialog(cx)),
-                        ),
-                )
-        });
-    }
-}
 pub(super) fn select(
     table: &mut TableState<Downloads>,
     id: Option<i64>,
@@ -1102,6 +924,9 @@ impl Shell {
                 self.clear(&ClearSearch, w, cx);
                 id = Some(row.id());
             }
+            Update::Removed(removed_id) if self.inspected_id == Some(*removed_id) => {
+                self.inspected_id = None;
+            }
             _ => {}
         }
         self.table.update(cx, |table, cx| {
@@ -1127,7 +952,7 @@ impl Shell {
         )
     }
 
-    fn command(&mut self, pause: bool, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn command(&mut self, pause: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.selected(cx) else { return };
         if !self.ready || w.has_active_dialog(cx) {
             return;
@@ -1179,12 +1004,7 @@ pub(super) fn open(row: &Row, reveal: bool, cx: &App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Segment, detail_percent, segment_spans, widths};
-    #[test]
-    fn detail_does_not_round_unfinished_download_to_complete() {
-        assert_eq!(detail_percent(99.999), "99.9%");
-        assert_eq!(detail_percent(100.), "100.0%");
-    }
+    use super::{Segment, segment_spans, widths};
     use gpui_kit::px;
     #[test]
     fn fixed_columns_survive_narrow_layout() {

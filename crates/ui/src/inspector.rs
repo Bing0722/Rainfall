@@ -1,0 +1,593 @@
+//! Right-hand non-modal Task Inspector Drawer (`docs/05` §6 & ADR-026).
+//!
+//! Floats over the right edge of the Downloads stage without occluding the left
+//! table: users can scroll, filter, and switch rows while the drawer updates
+//! in place by `TaskId`. Pressing `Esc` dismisses the drawer first and restores
+//! keyboard focus to the task table.
+
+use super::{
+    ClipboardItem, Details, Glyph, Icon, Row, Shell, TaskState, command::RowAvailability,
+    copy as t, downloads, list, theme,
+};
+use gpui_kit::{
+    Animation, AnimationExt as _, App, Context, Focusable as _, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Window,
+    component::{
+        ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
+        button::{Button, ButtonVariants as _},
+        h_flex,
+        scroll::ScrollableElement as _,
+        v_flex,
+    },
+    div,
+    prelude::FluentBuilder as _,
+    px, rems,
+};
+use rainfall_app::LocalFile;
+use std::time::Duration;
+
+pub(super) fn detail_percent(percent: f64) -> String {
+    format!("{:.1}%", (percent * 10.).floor() / 10.)
+}
+
+/// Strips query parameters and credentials from a URL before displaying in the inspector
+/// (`AGENTS.md` §4.3 rule 17 & `docs/05` §14).
+pub(super) fn redact_url(raw: &str) -> String {
+    let base = raw.split(['?', '#']).next().unwrap_or(raw);
+    let cleaned = if let Some((scheme, rest)) = base.split_once("://")
+        && let Some((_, host_and_path)) = rest.split_once('@')
+    {
+        format!("{scheme}://{host_and_path}")
+    } else {
+        base.to_owned()
+    };
+    if base.len() < raw.len() {
+        format!("{cleaned}?…")
+    } else {
+        cleaned
+    }
+}
+
+fn meta_row(label: &'static str, value: String, mono: bool, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let mono_family = theme.mono_font_family.clone();
+    h_flex()
+        .w_full()
+        .gap_3()
+        .items_start()
+        .text_xs()
+        .child(
+            div()
+                .w_24()
+                .flex_none()
+                .text_color(theme.muted_foreground)
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(theme.foreground)
+                .when(mono, |el| el.font_family(mono_family))
+                .child(value),
+        )
+}
+
+impl Shell {
+    pub(super) fn show_details(&mut self, _: &Details, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(row) = self.selected(cx) {
+            let id = row.id();
+            if self.inspected_id == Some(id) {
+                self.close_inspector(w, cx);
+            } else {
+                self.open_details(id, w, cx);
+            }
+        }
+    }
+
+    pub(super) fn open_details(&mut self, id: i64, w: &mut Window, cx: &mut Context<Self>) {
+        if self.pages.current != 0
+            || w.has_active_dialog(cx)
+            || self.table.read(cx).delegate().list.position(id).is_none()
+        {
+            return;
+        }
+        self.table.update(cx, |table, cx| {
+            downloads::select(table, Some(id), cx);
+            table.focus_handle(cx).focus(w, cx);
+        });
+        self.inspected_id = Some(id);
+        cx.notify();
+    }
+
+    pub(super) fn close_inspector(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.inspected_id.take().is_some() {
+            if self.pages.current == 0 {
+                self.table.read(cx).focus_handle(cx).focus(w, cx);
+            } else {
+                self.focus.focus(w, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    pub(super) fn render_inspector_drawer(&self, id: i64, cx: &Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let palette = *cx.global::<theme::Palette>();
+        let border = theme.border;
+        let muted = theme.muted_foreground;
+        let row_opt = self.table.read(cx).delegate().list.by_id(id).cloned();
+
+        let drawer = v_flex()
+            .id("task-inspector-drawer")
+            .occlude()
+            .absolute()
+            .top_0()
+            .right_5()
+            .bottom_3()
+            .w(rems(26.))
+            .max_w(rems(30.))
+            .bg(theme.popover)
+            .text_color(theme.popover_foreground)
+            .border_1()
+            .border_color(palette.line_strong)
+            .rounded_xl()
+            .shadow_xl()
+            .overflow_hidden();
+
+        let Some(row) = row_opt else {
+            return drawer
+                .child(
+                    h_flex()
+                        .px_4()
+                        .py_3()
+                        .justify_between()
+                        .border_b_1()
+                        .border_color(border)
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(t::DETAILS))
+                        .child(
+                            Button::new("close-gone-inspector")
+                                .ghost()
+                                .xsmall()
+                                .icon(Icon::new(Glyph::X))
+                                .accessibility_label(t::CLOSE)
+                                .on_click(cx.listener(|this, _, w, cx| {
+                                    this.close_inspector(w, cx);
+                                })),
+                        ),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .text_color(muted)
+                        .child(t::GONE),
+                )
+                .into_any_element();
+        };
+
+        let avail = RowAvailability::evaluate(self.ready, Some(&row));
+        let progress = row.percent();
+        let total_str = row
+            .total()
+            .map(list::bytes)
+            .unwrap_or_else(|| t::UNKNOWN.into());
+        let speed_str = if row.speed() > 0 {
+            list::rate(row.speed())
+        } else {
+            t::UNKNOWN.into()
+        };
+        let status_label = t::status(&row);
+        let clean_path = row
+            .path()
+            .strip_prefix(r"\\?\")
+            .unwrap_or(row.path())
+            .to_owned();
+        let raw_url = row.url().to_owned();
+        let display_url = redact_url(&raw_url);
+        let local_text = match row.local() {
+            LocalFile::Normal => t::LOCAL_NORMAL,
+            _ => status_label,
+        };
+        let validator_str = row
+            .validator()
+            .map(|v| {
+                if v.len() > 44 {
+                    format!("{}…", &v[..44])
+                } else {
+                    v.to_owned()
+                }
+            })
+            .unwrap_or_else(|| t::UNKNOWN.into());
+        let open_row = row.clone();
+        let reveal_row = row.clone();
+
+        let segments = row.segments();
+        let segment_rows: Vec<_> = segments
+            .iter()
+            .enumerate()
+            .map(|(ix, seg)| {
+                let start_s = list::bytes(seg.start);
+                let end_s = seg
+                    .end
+                    .map(list::bytes)
+                    .unwrap_or_else(|| t::UNKNOWN.into());
+                let done = (seg.committed_offset - seg.start).max(0);
+                let ratio = match seg.end {
+                    Some(end) if end > seg.start => {
+                        let len = end - seg.start;
+                        format!(
+                            "{} / {} ({}%)",
+                            list::bytes(done),
+                            list::bytes(len),
+                            ((done as f64 / len as f64) * 100.0).floor() as u32
+                        )
+                    }
+                    _ => list::bytes(done),
+                };
+                h_flex()
+                    .key_context("InspectorSegment")
+                    .justify_between()
+                    .gap_2()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(theme.table_row_border)
+                    .text_xs()
+                    .child(
+                        div()
+                            .text_color(theme.secondary_foreground)
+                            .child(t::segment_range(ix, &start_s, &end_s)),
+                    )
+                    .child(div().text_color(theme.foreground).child(ratio))
+            })
+            .collect();
+
+        drawer
+            .child(
+                // 1. Header Identity
+                h_flex()
+                    .px_4()
+                    .py_3()
+                    .gap_2p5()
+                    .items_start()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(border)
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .items_start()
+                            .child(Icon::new(Glyph::File).size_5().text_color(theme.chart_1))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_0p5()
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(row.name().to_owned()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(
+                                                if row.error().is_some()
+                                                    || row.local() != LocalFile::Normal
+                                                {
+                                                    theme.danger
+                                                } else if row.state() == TaskState::Completed {
+                                                    theme.success
+                                                } else if row.state() == TaskState::Downloading {
+                                                    theme.info
+                                                } else {
+                                                    muted
+                                                },
+                                            )
+                                            .child(status_label),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        Button::new("close-inspector")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(Glyph::X))
+                            .accessibility_label(t::CLOSE)
+                            .tooltip(t::CLOSE)
+                            .on_click(cx.listener(|this, _, w, cx| {
+                                this.close_inspector(w, cx);
+                            })),
+                    ),
+            )
+            .child(
+                // 2. Scrollable Body: Diagnostic Banner + Progress + Segment Ledger + Metadata
+                div().flex_1().min_h_0().overflow_hidden().child(
+                    v_flex()
+                        .id("inspector-scroll-body")
+                        .size_full()
+                        .overflow_y_scrollbar()
+                        .px_4()
+                        .py_3()
+                        .gap_3p5()
+                        .when_some(row.error(), |body, code| {
+                            body.child(
+                                v_flex()
+                                    .gap_2()
+                                    .p_2p5()
+                                    .rounded_lg()
+                                    .border_1()
+                                    .border_color(theme.danger)
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme.danger)
+                                            .child(t::failure(code)),
+                                    )
+                                    .when(avail.resume, |card| {
+                                        card.child(
+                                            h_flex().child(
+                                                Button::new("inspector-recover")
+                                                    .outline()
+                                                    .xsmall()
+                                                    .icon(Icon::new(Glyph::Play))
+                                                    .label(avail.resume_label)
+                                                    .on_click(cx.listener(|this, _, w, cx| {
+                                                        this.command(false, w, cx)
+                                                    })),
+                                            ),
+                                        )
+                                    }),
+                            )
+                        })
+                        .when(
+                            row.state() == TaskState::Downloading && !row.resumable(),
+                            |body| {
+                                body.child(
+                                    div()
+                                        .p_2()
+                                        .rounded_md()
+                                        .border_1()
+                                        .border_color(theme.warning)
+                                        .text_xs()
+                                        .text_color(theme.warning)
+                                        .child(t::NON_RESUMABLE),
+                                )
+                            },
+                        )
+                        .child(
+                            v_flex()
+                                .gap_2()
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .text_xs()
+                                        .child(div().text_color(muted).child(format!(
+                                            "{} {} / {total_str}",
+                                            t::TRANSFERRED,
+                                            list::bytes(row.downloaded())
+                                        )))
+                                        .when_some(progress, |hdr, p| {
+                                            hdr.child(
+                                                div()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child(detail_percent(p)),
+                                            )
+                                        }),
+                                )
+                                .child(downloads::render_segmented_bar(&row, true, cx))
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(format!("{} {speed_str}", t::CURRENT_RATE))
+                                        .child(format!("{} {}", t::REMAINING, list::eta(&row))),
+                                ),
+                        )
+                        .when(!segment_rows.is_empty(), |body| {
+                            body.child(
+                                v_flex()
+                                    .gap_1()
+                                    .pt_2()
+                                    .border_t_1()
+                                    .border_color(border)
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.secondary_foreground)
+                                            .child(format!(
+                                                "{} ({})",
+                                                t::SEGMENTS_HEADING,
+                                                segment_rows.len()
+                                            )),
+                                    )
+                                    .children(segment_rows),
+                            )
+                        })
+                        .child(
+                            v_flex()
+                                .gap_2()
+                                .pt_2()
+                                .border_t_1()
+                                .border_color(border)
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.secondary_foreground)
+                                        .child(t::PROTOCOL_HEADING),
+                                )
+                                .child(meta_row(
+                                    t::RESUME_CAPABILITY,
+                                    if row.resumable() {
+                                        t::RESUMABLE_YES.into()
+                                    } else {
+                                        t::RESUMABLE_NO.into()
+                                    },
+                                    false,
+                                    cx,
+                                ))
+                                .child(meta_row(t::VALIDATOR_LABEL, validator_str, true, cx))
+                                .child(meta_row(t::LOCAL_CHECK_LABEL, local_text.into(), false, cx))
+                                .child(meta_row(
+                                    t::RETRY_COUNT_LABEL,
+                                    row.retries().to_string(),
+                                    false,
+                                    cx,
+                                ))
+                                .child(meta_row(t::LOCATION, clean_path, true, cx))
+                                .child(meta_row(t::SOURCE_URL, display_url, true, cx)),
+                        ),
+                ),
+            )
+            .child(
+                // 3. Centralized Command Footer
+                h_flex()
+                    .px_4()
+                    .py_2p5()
+                    .gap_1p5()
+                    .flex_wrap()
+                    .justify_between()
+                    .border_t_1()
+                    .border_color(border)
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .when(avail.pause, |bar| {
+                                bar.child(
+                                    Button::new("insp-pause")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(Icon::new(Glyph::Pause))
+                                        .label(t::PAUSE)
+                                        .on_click(
+                                            cx.listener(|this, _, w, cx| this.command(true, w, cx)),
+                                        ),
+                                )
+                            })
+                            .when(avail.resume, |bar| {
+                                bar.child(
+                                    Button::new("insp-resume")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(Icon::new(Glyph::Play))
+                                        .label(avail.resume_label)
+                                        .on_click(
+                                            cx.listener(|this, _, w, cx| {
+                                                this.command(false, w, cx)
+                                            }),
+                                        ),
+                                )
+                            })
+                            .when(avail.retry, |bar| {
+                                bar.child(
+                                    Button::new("insp-retry")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(Icon::new(Glyph::RotateCw))
+                                        .label(t::RETRY_NOW)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if this
+                                                .table
+                                                .read(cx)
+                                                .delegate()
+                                                .list
+                                                .by_id(id)
+                                                .is_some_and(Row::can_retry_now)
+                                            {
+                                                this.fault =
+                                                    this.controller.resume(id, false).err();
+                                                cx.notify();
+                                            }
+                                        })),
+                                )
+                            })
+                            .when(avail.open, |bar| {
+                                bar.child(
+                                    Button::new("insp-open")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(Icon::new(Glyph::File))
+                                        .label(t::OPEN_FILE)
+                                        .on_click(move |_, _, cx| {
+                                            downloads::open(&open_row, false, cx)
+                                        }),
+                                )
+                            })
+                            .when(avail.reveal, |bar| {
+                                bar.child(
+                                    Button::new("insp-reveal")
+                                        .ghost()
+                                        .xsmall()
+                                        .label(t::REVEAL)
+                                        .on_click(move |_, _, cx| {
+                                            downloads::open(&reveal_row, true, cx)
+                                        }),
+                                )
+                            }),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new("insp-copy-url")
+                                    .ghost()
+                                    .xsmall()
+                                    .disabled(!avail.copy_url)
+                                    .label(t::COPY_URL)
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            raw_url.clone(),
+                                        ))
+                                    }),
+                            )
+                            .child(
+                                Button::new("insp-remove")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::new(Glyph::Trash))
+                                    .disabled(!avail.remove)
+                                    .accessibility_label(t::REMOVE)
+                                    .tooltip(t::REMOVE)
+                                    .on_click(
+                                        cx.listener(|this, _, w, cx| this.remove_record(w, cx)),
+                                    ),
+                            ),
+                    ),
+            )
+            .with_animation(
+                "inspector-slide",
+                Animation::new(Duration::from_millis(160)),
+                |el, delta| el.right(px(20. * delta)),
+            )
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{detail_percent, redact_url};
+
+    #[test]
+    fn detail_does_not_round_unfinished_download_to_complete() {
+        assert_eq!(detail_percent(99.999), "99.9%");
+        assert_eq!(detail_percent(100.), "100.0%");
+    }
+
+    #[test]
+    fn redacts_query_tokens_and_userinfo_from_displayed_urls() {
+        assert_eq!(
+            redact_url("https://user:secret@cdn.example.org/weights.bin?sig=abc123#frag"),
+            "https://cdn.example.org/weights.bin?…"
+        );
+        assert_eq!(
+            redact_url("https://example.org/ubuntu.iso"),
+            "https://example.org/ubuntu.iso"
+        );
+    }
+}

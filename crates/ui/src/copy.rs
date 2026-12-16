@@ -58,13 +58,26 @@ pub const CLEAR_COMPLETED: &str = "清理已完成记录";
 pub const MORE_ACTIONS: &str = "更多操作";
 
 pub const DETAILS: &str = "任务详情";
-pub const DETAIL_HINT: &str = "查看任务详情  Ctrl+I";
+pub const DETAIL_HINT: &str = "展开或收起右侧任务详情抽屉  Ctrl+I";
 pub const COPY_URL: &str = "复制链接";
 pub const GONE: &str = "任务已移除";
 pub const TRANSFERRED: &str = "已下载";
 pub const CURRENT_RATE: &str = "下载速度";
 pub const REMAINING: &str = "剩余时间";
 pub const LOCATION: &str = "保存位置";
+pub const SOURCE_URL: &str = "原始链接";
+pub const RESUME_CAPABILITY: &str = "续传能力";
+pub const RESUMABLE_YES: &str = "支持断点续传";
+pub const RESUMABLE_NO: &str = "仅单流（不可续传）";
+pub const VALIDATOR_LABEL: &str = "远端验证器";
+pub const LOCAL_CHECK_LABEL: &str = "本地文件核验";
+pub const LOCAL_NORMAL: &str = "文件完整正常";
+pub const RETRY_COUNT_LABEL: &str = "已重试次数";
+pub const SEGMENTS_HEADING: &str = "分段落盘账本";
+pub const PROTOCOL_HEADING: &str = "传输与校验事实";
+pub fn segment_range(ix: usize, start: &str, end: &str) -> String {
+    format!("#{}  [{start} .. {end})", ix + 1)
+}
 pub const EMPTY: &str = "还没有下载任务";
 pub const CLEAR: &str = "清空搜索";
 pub fn no_match(query: &str) -> String {

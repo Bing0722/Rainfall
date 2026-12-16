@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.6.42] - 2026-12-17
+
+- feat(ui): 任务详情改为右侧非模态抽屉并展示分段与校验事实
+
+变更文件：新增 1、修改 7、删除 0
+
+- 新增 `crates/ui/src/inspector.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/lib.rs`
+
 ## [0.6.41] - 2026-12-16
 
 - feat(ui): 重构三列胶囊顶栏、双卡英雄概况带与任务表卡片舞台

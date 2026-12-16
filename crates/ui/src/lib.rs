@@ -4,6 +4,7 @@ mod copy;
 mod downloads;
 mod draft;
 mod hero;
+mod inspector;
 mod list;
 mod pages;
 pub mod theme;
@@ -255,6 +256,7 @@ struct Shell {
     ctrl_frozen: bool,
     frozen_history: Option<traffic::History>,
     deferred_updates: Vec<Update>,
+    inspected_id: Option<i64>,
 }
 
 impl Shell {
@@ -277,11 +279,19 @@ impl Shell {
             TableState::new(downloads::Downloads::new(window, shell), window, cx)
                 .row_selectable(true)
         });
-        cx.subscribe(&table, |_, table, event: &TableEvent, cx| {
-            if let TableEvent::DoubleClickedRow(index) = event
-                && let Some(row) = table.read(cx).delegate().list.row(*index)
-            {
-                downloads::open(row, false, cx)
+        cx.subscribe(&table, |this, table, event: &TableEvent, cx| {
+            match event {
+                TableEvent::SelectRow(index) if this.inspected_id.is_some() => {
+                    if let Some(row) = table.read(cx).delegate().list.row(*index) {
+                        this.inspected_id = Some(row.id());
+                    }
+                }
+                TableEvent::DoubleClickedRow(index) => {
+                    if let Some(row) = table.read(cx).delegate().list.row(*index) {
+                        downloads::open(row, false, cx)
+                    }
+                }
+                _ => {}
             }
             cx.notify()
         })
@@ -325,6 +335,7 @@ impl Shell {
             ctrl_frozen: false,
             frozen_history: None,
             deferred_updates: Vec::new(),
+            inspected_id: None,
             pages,
         }
     }
@@ -369,6 +380,10 @@ impl Shell {
     }
 
     fn clear(&mut self, _: &ClearSearch, window: &mut Window, cx: &mut Context<Self>) {
+        if self.inspected_id.is_some() {
+            self.close_inspector(window, cx);
+            return;
+        }
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         self.focus.focus(window, cx);
     }
