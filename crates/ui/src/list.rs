@@ -1,13 +1,103 @@
 use super::{Row, TaskState, Update, t};
-use std::collections::BTreeMap;
+use rainfall_app::LocalFile;
+use std::collections::{BTreeMap, HashSet};
+
+/// Status filter categories presented as segmented pills in the action subbar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StatusFilter {
+    #[default]
+    All,
+    Active,
+    Waiting,
+    Completed,
+    Abnormal,
+}
+
+impl StatusFilter {
+    pub const ALL: [Self; 5] = [
+        Self::All,
+        Self::Active,
+        Self::Waiting,
+        Self::Completed,
+        Self::Abnormal,
+    ];
+
+    pub fn from_index(ix: usize) -> Self {
+        Self::ALL.get(ix).copied().unwrap_or(Self::All)
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::All => 0,
+            Self::Active => 1,
+            Self::Waiting => 2,
+            Self::Completed => 3,
+            Self::Abnormal => 4,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => t::FILTER_ALL,
+            Self::Active => t::ACTIVE,
+            Self::Waiting => t::QUEUED,
+            Self::Completed => t::COMPLETED_LABEL,
+            Self::Abnormal => t::ABNORMAL_LABEL,
+        }
+    }
+
+    pub fn matches(self, row: &Row) -> bool {
+        let abnormal = matches!(row.state(), TaskState::Failed | TaskState::Canceled)
+            || row.local() != LocalFile::Normal
+            || row.error().is_some();
+        match self {
+            Self::All => true,
+            Self::Active => matches!(
+                row.state(),
+                TaskState::Probing
+                    | TaskState::Downloading
+                    | TaskState::Verifying
+                    | TaskState::Pausing
+            ),
+            Self::Waiting => {
+                !abnormal
+                    && matches!(
+                        row.state(),
+                        TaskState::Queued | TaskState::Paused | TaskState::WaitingRetry
+                    )
+            }
+            Self::Completed => row.state() == TaskState::Completed && !abnormal,
+            Self::Abnormal => abnormal,
+        }
+    }
+}
+
+/// Aggregated queue facts driving the dual-card Hero Band, filter badges, and footer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct QueueSummary {
+    pub counts: [usize; 5],
+    pub active_transfers: usize,
+    pub queued: usize,
+    pub total_speed: i64,
+    pub downloaded_bytes: i64,
+    pub known_total_bytes: i64,
+    pub completed_bytes: i64,
+    pub active_bytes: i64,
+    pub pending_bytes: i64,
+    pub failed_bytes: i64,
+    pub unknown_tasks: usize,
+}
 
 /// Stable domain IDs decouple selection and updates from virtual row coordinates.
 #[derive(Default)]
 pub struct TaskList {
     rows: BTreeMap<i64, Row>,
     visible: Vec<i64>,
-    removed: std::collections::HashSet<i64>,
+    removed: HashSet<i64>,
     pub(super) query: String,
+    status_filter: StatusFilter,
+    freeze_sort: bool,
+    dirty_order: bool,
 }
 
 impl TaskList {
@@ -16,6 +106,9 @@ impl TaskList {
     }
     pub(super) fn by_id(&self, id: i64) -> Option<&Row> {
         self.rows.get(&id)
+    }
+    pub(super) fn visible_rows(&self) -> impl Iterator<Item = &Row> {
+        self.visible.iter().filter_map(|id| self.rows.get(id))
     }
     pub fn position(&self, id: i64) -> Option<usize> {
         self.visible.iter().position(|&key| key == id)
@@ -26,15 +119,40 @@ impl TaskList {
     pub(super) fn count(&self) -> usize {
         self.visible.len()
     }
+    pub(super) fn total_count(&self) -> usize {
+        self.rows.len()
+    }
+    pub(super) fn status_filter(&self) -> StatusFilter {
+        self.status_filter
+    }
+    pub(super) fn set_status_filter(&mut self, filter: StatusFilter) {
+        if self.status_filter != filter {
+            self.status_filter = filter;
+            self.rebuild();
+        }
+    }
+    pub(super) fn set_freeze_sort(&mut self, frozen: bool) -> bool {
+        self.freeze_sort = frozen;
+        if !frozen && self.dirty_order {
+            self.rebuild();
+            return true;
+        }
+        false
+    }
     pub fn filter(&mut self, query: String) {
         self.query = query.trim().to_lowercase();
         self.rebuild();
     }
+    fn matches(&self, row: &Row) -> bool {
+        self.status_filter.matches(row)
+            && (self.query.is_empty() || row.name().to_lowercase().contains(&self.query))
+    }
     fn rebuild(&mut self) {
+        self.dirty_order = false;
         self.visible = self
             .rows
             .values()
-            .filter(|r| self.query.is_empty() || r.name().to_lowercase().contains(&self.query))
+            .filter(|r| self.matches(r))
             .map(Row::id)
             .collect();
         self.visible.sort_by_key(|id| {
@@ -62,7 +180,7 @@ impl TaskList {
                 self.rows.remove(&id);
                 self.removed.insert(id);
             }
-            Update::Changed { row, .. } => {
+            Update::Changed { row, created } => {
                 if self.removed.contains(&row.id()) {
                     return;
                 }
@@ -70,10 +188,19 @@ impl TaskList {
                 if old.is_some_and(|r| r.revision() >= row.revision()) {
                     return;
                 }
-                let reorder =
-                    old.is_none_or(|r| r.state() != row.state() || r.name() != row.name());
+                let reorder = created
+                    || old.is_none_or(|r| {
+                        r.state() != row.state()
+                            || r.name() != row.name()
+                            || r.local() != row.local()
+                    });
+                let existed_visible = !created && self.position(row.id()).is_some();
                 self.rows.insert(row.id(), row);
                 if !reorder {
+                    return;
+                }
+                if self.freeze_sort && existed_visible {
+                    self.dirty_order = true;
                     return;
                 }
             }
@@ -83,19 +210,52 @@ impl TaskList {
     }
 
     pub(super) fn summary(&self) -> (usize, usize, i64) {
-        self.rows
-            .values()
-            .fold((0, 0, 0), |(active, waiting, speed), row| {
-                (
-                    active
-                        + usize::from(matches!(
-                            row.state(),
-                            TaskState::Probing | TaskState::Downloading
-                        )),
-                    waiting + usize::from(row.state() == TaskState::Queued),
-                    speed.saturating_add(row.speed()),
-                )
-            })
+        let q = self.queue_summary();
+        (q.active_transfers, q.queued, q.total_speed)
+    }
+
+    pub(super) fn queue_summary(&self) -> QueueSummary {
+        let mut s = QueueSummary::default();
+        for row in self.rows.values() {
+            for (ix, filter) in StatusFilter::ALL.into_iter().enumerate() {
+                if filter.matches(row) {
+                    s.counts[ix] += 1;
+                }
+            }
+            if matches!(row.state(), TaskState::Probing | TaskState::Downloading) {
+                s.active_transfers += 1;
+            }
+            if row.state() == TaskState::Queued {
+                s.queued += 1;
+            }
+            s.total_speed = s.total_speed.saturating_add(row.speed());
+
+            let done = row.downloaded().max(0);
+            s.downloaded_bytes = s.downloaded_bytes.saturating_add(done);
+            let abnormal = StatusFilter::Abnormal.matches(row);
+            if abnormal {
+                s.failed_bytes = s.failed_bytes.saturating_add(done);
+            } else if row.state() == TaskState::Completed {
+                s.completed_bytes = s.completed_bytes.saturating_add(done);
+            } else {
+                s.active_bytes = s.active_bytes.saturating_add(done);
+            }
+
+            match row.total() {
+                Some(total) if total >= 0 => {
+                    s.known_total_bytes = s.known_total_bytes.saturating_add(total);
+                    if row.state() != TaskState::Completed && row.state() != TaskState::Canceled {
+                        s.pending_bytes = s.pending_bytes.saturating_add((total - done).max(0));
+                    }
+                }
+                _ => {
+                    if row.state() != TaskState::Completed && row.state() != TaskState::Canceled {
+                        s.unknown_tasks += 1;
+                    }
+                }
+            }
+        }
+        s
     }
 }
 
@@ -119,7 +279,7 @@ pub(super) fn eta(row: &Row) -> String {
     if let Some(total) = row.total()
         && row.speed() > 0
     {
-        let seconds = (total - row.downloaded()) / row.speed();
+        let seconds = (total - row.downloaded()).max(0) / row.speed();
         if seconds >= 3600 {
             return format!(
                 "{}:{:02}:{:02}",
@@ -133,8 +293,22 @@ pub(super) fn eta(row: &Row) -> String {
     t::UNKNOWN.into()
 }
 
-#[test]
-fn large_byte_counts() {
-    assert_eq!(bytes(50_000_000_001), "50.0 GB");
-    assert_eq!(rate(0), "0 B/s");
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_byte_counts() {
+        assert_eq!(bytes(50_000_000_001), "50.0 GB");
+        assert_eq!(rate(0), "0 B/s");
+    }
+
+    #[test]
+    fn status_filter_round_trips_indices() {
+        for (ix, f) in StatusFilter::ALL.into_iter().enumerate() {
+            assert_eq!(StatusFilter::from_index(ix), f);
+            assert_eq!(f.index(), ix);
+        }
+        assert_eq!(StatusFilter::from_index(99), StatusFilter::All);
+    }
 }

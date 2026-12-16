@@ -47,6 +47,11 @@ pub const NEW: &str = "新建下载…";
 pub const NEW_HINT: &str = "新建下载…  Ctrl+N";
 pub const PAUSE: &str = "暂停";
 pub const RESUME: &str = "继续";
+pub const PAUSE_ALL: &str = "全部暂停";
+pub const RESUME_ALL: &str = "全部继续";
+pub const OPEN_DOWNLOADS_DIR: &str = "打开默认下载目录";
+pub const CLEAR_COMPLETED: &str = "清理已完成记录";
+pub const MORE_ACTIONS: &str = "更多操作";
 
 pub const DETAILS: &str = "任务详情";
 pub const DETAIL_HINT: &str = "查看任务详情  Ctrl+I";
@@ -64,6 +69,11 @@ pub fn no_match(query: &str) -> String {
 
 pub const ACTIVE: &str = "进行中";
 pub const QUEUED: &str = "等待中";
+pub const COMPLETED_LABEL: &str = "已完成";
+pub const ABNORMAL_LABEL: &str = "异常";
+pub const FILTER_ALL: &str = "全部";
+pub const FILTER_EMPTY: &str = "当前筛选下没有下载任务";
+pub const SHOW_ALL: &str = "查看全部任务";
 pub const SPEED: &str = "总速度";
 pub const LIMIT: &str = "限速";
 pub const UNLIMITED: &str = "不限";
@@ -172,6 +182,11 @@ pub fn remove_title(name: &str) -> String {
 pub const OPEN_FILE: &str = "打开文件";
 pub const REVEAL: &str = "打开所在文件夹";
 pub const RETRY_NOW: &str = "立即重试";
+pub fn segment_tooltip(ix: usize, done: &str, len: &str, state: &str) -> String {
+    format!("第 {} 段 · {done} / {len} · {state}", ix + 1)
+}
+pub const SEG_DONE: &str = "已完成";
+pub const SEG_IDLE: &str = "待传输";
 
 pub const PEAK: &str = "峰值速度";
 pub const AVERAGE: &str = "平均速度";

@@ -24,6 +24,9 @@ impl Pages {
     pub(super) fn row_height(&self) -> f32 {
         [1.875, 2., 2.5][self.density]
     }
+    pub(super) fn set_section(&mut self, section: usize) {
+        self.section = section;
+    }
 
     pub(super) fn show_overview(&self, height: f32) -> bool {
         // Reserve chrome, the summary strip, scrollbar and eleven table lines.

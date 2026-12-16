@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+## [0.6.40] - 2026-12-16
+
+- feat(ui): 实现集中命令可用性矩阵与字节比例分段进度条
+
+变更文件：新增 1、修改 9、删除 0
+
+- 新增 `crates/ui/src/command.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/list.rs`
+- 修改 `crates/ui/src/pages.rs`
+
 ## [0.6.39] - 2026-12-16
 
 - feat(ui): 实现五种子派生主题引擎与三套预设色板

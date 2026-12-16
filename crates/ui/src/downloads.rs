@@ -1,6 +1,132 @@
 use super::*;
-use component::menu::{PopupMenu, PopupMenuItem};
+use command::{ListAvailability, RowAvailability, RowCommand};
+use component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use component::progress::Progress;
+use component::tooltip::Tooltip;
+use rainfall_app::Segment;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SegmentSpan {
+    pub weight: f32,
+    pub fill: f32,
+    pub complete: bool,
+}
+
+/// Maps half-open byte intervals `[start, end)` to proportional slot weights
+/// and committed fill ratios (`docs/05` §5.4).
+pub(super) fn segment_spans(segments: &[Segment], total: i64) -> Vec<SegmentSpan> {
+    if total <= 0 || segments.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(segments.len());
+    for seg in segments {
+        let Some(end) = seg.end else {
+            return Vec::new();
+        };
+        let len = (end - seg.start).max(0);
+        if len == 0 {
+            continue;
+        }
+        let committed = (seg.committed_offset - seg.start).clamp(0, len);
+        out.push(SegmentSpan {
+            weight: (len as f64 / total as f64) as f32,
+            fill: (committed as f64 / len as f64).clamp(0.0, 1.0) as f32,
+            complete: committed >= len,
+        });
+    }
+    out
+}
+
+pub(super) fn render_segmented_bar(row: &Row, tall: bool, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let state = row.state();
+    let failed = row.error().is_some() || state == TaskState::Failed;
+    let retrying = state == TaskState::WaitingRetry;
+    let id = row.id() as u64;
+
+    if let Some(0) = row.total() {
+        let done = state == TaskState::Completed;
+        return div()
+            .w_full()
+            .when(tall, |d| d.h_2p5())
+            .when(!tall, |d| d.h_1p5())
+            .rounded_full()
+            .overflow_hidden()
+            .bg(if done { theme.success } else { theme.muted })
+            .into_any_element();
+    }
+
+    if let Some(total) = row.total().filter(|&n| n > 0) {
+        let spans = segment_spans(row.segments(), total);
+        if !spans.is_empty() {
+            let state_text = t::state(state);
+            return h_flex()
+                .w_full()
+                .when(tall, |d| d.h_2p5())
+                .when(!tall, |d| d.h_1p5())
+                .rounded_full()
+                .overflow_hidden()
+                // Documented 1-device-pixel physical segment gap (`docs/05` §5.4).
+                .gap(px(1.))
+                .children(
+                    spans
+                        .into_iter()
+                        .zip(row.segments().iter())
+                        .enumerate()
+                        .map(|(ix, (span, seg))| {
+                            let seg_len = seg.end.unwrap_or(seg.start) - seg.start;
+                            let seg_done = (seg.committed_offset - seg.start).clamp(0, seg_len);
+                            let tip_state = if span.complete {
+                                t::SEG_DONE
+                            } else if seg_done == 0 && state == TaskState::Queued {
+                                t::SEG_IDLE
+                            } else {
+                                state_text
+                            };
+                            let tip = t::segment_tooltip(
+                                ix,
+                                &list::bytes(seg_done),
+                                &list::bytes(seg_len),
+                                tip_state,
+                            );
+                            let fill_color = if span.complete {
+                                if state == TaskState::Completed {
+                                    theme.success
+                                } else {
+                                    theme.chart_2
+                                }
+                            } else if failed {
+                                theme.danger
+                            } else if retrying {
+                                theme.warning
+                            } else {
+                                theme.chart_1
+                            };
+                            div()
+                                .id(("seg", (id << 8) | (ix as u64)))
+                                .flex_grow(span.weight)
+                                .flex_basis(px(0.))
+                                .min_w(px(2.))
+                                .h_full()
+                                .bg(theme.muted)
+                                .overflow_hidden()
+                                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                                .when(span.fill > 0.0, |track| {
+                                    track
+                                        .child(div().h_full().w(relative(span.fill)).bg(fill_color))
+                                })
+                        }),
+                )
+                .into_any_element();
+        }
+    }
+
+    Progress::new(("progress", id))
+        .loading(row.percent().is_none() && state == TaskState::Downloading)
+        .color(if failed { theme.danger } else { theme.chart_1 })
+        .value(row.percent().unwrap_or_default() as f32)
+        .into_any_element()
+}
 
 pub(super) struct Downloads {
     pub(super) list: TaskList,
@@ -48,10 +174,11 @@ impl TableDelegate for Downloads {
             return menu;
         };
         let id = row.id();
-        let item = |label: &'static str, action: RowAction| {
+        let avail = RowAvailability::evaluate(true, Some(row));
+        let item = |label: &'static str, action: RowCommand| {
             let shell = self.shell.clone();
             PopupMenuItem::new(label)
-                .disabled(!action.enabled(row))
+                .disabled(!avail.enabled(action))
                 .on_click(move |_, w, cx| {
                     let shell = shell.clone();
                     // Let the menu return focus before opening a confirmation dialog.
@@ -60,16 +187,16 @@ impl TableDelegate for Downloads {
                     });
                 })
         };
-        use RowAction::*;
+        use RowCommand::*;
         menu.item(item(t::PAUSE, Pause).icon(Icon::new(Glyph::Pause)))
-            .item(item(resume_label(row), Resume).icon(Icon::new(Glyph::Play)))
-            .when(row.can_retry_now(), |m| {
+            .item(item(avail.resume_label, Resume).icon(Icon::new(Glyph::Play)))
+            .when(avail.retry, |m| {
                 m.item(item(t::RETRY_NOW, Retry).icon(Icon::new(Glyph::RotateCw)))
             })
             .separator()
             .item(item(t::OPEN_FILE, Open).icon(Icon::new(Glyph::File)))
             .item(item(t::REVEAL, Reveal))
-            .item(item(t::COPY_URL, Copy))
+            .item(item(t::COPY_URL, CopyUrl))
             .item(item(t::DETAILS, Details))
             .separator()
             .item(
@@ -163,18 +290,20 @@ impl TableDelegate for Downloads {
                     .gap_2()
                     .w_full()
                     .child(
-                        div().flex_1().child(
-                            Progress::new(("progress", row.id() as u64))
-                                .loading(percent.is_none() && row.state() == TaskState::Downloading)
-                                .color(if row.error().is_some() {
-                                    cx.theme().danger
-                                } else {
-                                    cx.theme().chart_2
-                                })
-                                .value(percent.unwrap_or_default() as f32),
-                        ),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(render_segmented_bar(row, false, cx)),
                     )
-                    .child(done)
+                    .child(
+                        div()
+                            .w_12()
+                            .flex_none()
+                            .text_right()
+                            .text_xs()
+                            .text_color(cx.theme().secondary_foreground)
+                            .child(done),
+                    )
                     .into_any_element()
             }
             3 => text(if row.speed() > 0 {
@@ -228,7 +357,9 @@ impl TableDelegate for Downloads {
                 })
                 .into_any_element();
         }
-        let empty = self.list.query.is_empty();
+        let no_tasks = self.list.total_count() == 0;
+        let query_empty = self.list.query.is_empty();
+        let shell = self.shell.clone();
         v_flex()
             .size_full()
             .items_center()
@@ -236,19 +367,37 @@ impl TableDelegate for Downloads {
             .gap_3()
             .pb_10()
             .text_color(cx.theme().muted_foreground)
-            .child(Icon::new(if empty { Glyph::Inbox } else { Glyph::Search }).size_8())
-            .child(div().max_w_96().truncate().child(if empty {
+            .child(
+                Icon::new(if no_tasks {
+                    Glyph::Inbox
+                } else {
+                    Glyph::Search
+                })
+                .size_8(),
+            )
+            .child(div().max_w_96().truncate().child(if no_tasks {
                 t::EMPTY.to_owned()
-            } else {
+            } else if !query_empty {
                 t::no_match(&self.list.query)
-            }))
-            .child(if empty {
-                new_button("empty-new")
             } else {
+                t::FILTER_EMPTY.to_owned()
+            }))
+            .child(if no_tasks {
+                new_button("empty-new")
+            } else if !query_empty {
                 Button::new("clear")
                     .outline()
                     .label(t::CLEAR)
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(ClearSearch), cx))
+            } else {
+                Button::new("reset-filter")
+                    .outline()
+                    .label(t::SHOW_ALL)
+                    .on_click(move |_, _, cx| {
+                        let _ = shell.update(cx, |this, cx| {
+                            this.set_status_filter(list::StatusFilter::All, cx);
+                        });
+                    })
             })
             .into_any_element()
     }
@@ -342,8 +491,35 @@ impl Shell {
         cx.notify();
     }
 
+    pub(super) fn filter_pills(&self, cx: &Context<Self>) -> impl IntoElement {
+        let delegate = self.table.read(cx).delegate();
+        let active_ix = delegate.list.status_filter().index();
+        let counts = delegate.list.queue_summary().counts;
+        let labels = list::StatusFilter::ALL.map(|f| {
+            let count = counts[f.index()];
+            if count > 0 || f == list::StatusFilter::All {
+                format!("{} {count}", f.label())
+            } else {
+                f.label().to_owned()
+            }
+        });
+        TabBar::new("status-filter")
+            .segmented()
+            .small()
+            .selected_index(active_ix)
+            .children(labels)
+            .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                this.set_status_filter(list::StatusFilter::from_index(*ix), cx);
+            }))
+    }
+
     pub(super) fn download_controls(&self, cx: &Context<Self>) -> impl IntoElement {
         let selected = self.selected(cx);
+        let avail = RowAvailability::evaluate(self.ready, selected.as_ref());
+        let list_avail =
+            ListAvailability::evaluate(self.ready, &self.table.read(cx).delegate().list);
+        let shell = cx.weak_entity();
+        let downloads_dir = self.controller.downloads();
         h_flex()
             .gap_1()
             .child(new_button("new").small().disabled(!self.ready))
@@ -354,7 +530,7 @@ impl Shell {
                     .icon(Icon::new(Glyph::Pause))
                     .label(t::PAUSE)
                     .tooltip(t::CONTROLS)
-                    .disabled(!self.ready || !selected.as_ref().is_some_and(Row::can_pause))
+                    .disabled(!avail.pause)
                     .on_click(cx.listener(|this, _, w, cx| this.command(true, w, cx))),
             )
             .child(
@@ -362,9 +538,9 @@ impl Shell {
                     .ghost()
                     .small()
                     .icon(Icon::new(Glyph::Play))
-                    .label(selected.as_ref().map_or(t::RESUME, resume_label))
+                    .label(avail.resume_label)
                     .tooltip(t::CONTROLS)
-                    .disabled(!self.ready || !selected.as_ref().is_some_and(Row::can_resume))
+                    .disabled(!avail.resume)
                     .on_click(cx.listener(|this, _, w, cx| this.command(false, w, cx))),
             )
             .child(
@@ -373,9 +549,75 @@ impl Shell {
                     .small()
                     .icon(Icon::new(Glyph::Trash))
                     .label(t::REMOVE)
-                    .disabled(!self.ready || !selected.as_ref().is_some_and(Row::can_remove))
+                    .disabled(!avail.remove)
                     .on_click(cx.listener(|this, _, w, cx| this.remove_record(w, cx))),
             )
+            .child(
+                Button::new("more-actions")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(Glyph::Ellipsis))
+                    .accessibility_label(t::MORE_ACTIONS)
+                    .tooltip(t::MORE_ACTIONS)
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                        let s1 = shell.clone();
+                        let s2 = shell.clone();
+                        let s3 = shell.clone();
+                        let s4 = shell.clone();
+                        let dir = downloads_dir.clone();
+                        menu.item(
+                            PopupMenuItem::new(t::PAUSE_ALL)
+                                .icon(Icon::new(Glyph::Pause))
+                                .disabled(!list_avail.pause_all)
+                                .on_click(move |_, w, cx| {
+                                    let _ = s1.update(cx, |this, cx| this.batch(true, w, cx));
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(t::RESUME_ALL)
+                                .icon(Icon::new(Glyph::Play))
+                                .disabled(!list_avail.resume_all)
+                                .on_click(move |_, w, cx| {
+                                    let _ = s2.update(cx, |this, cx| this.batch(false, w, cx));
+                                }),
+                        )
+                        .separator()
+                        .item(
+                            PopupMenuItem::new(t::OPEN_DOWNLOADS_DIR)
+                                .disabled(dir.is_empty())
+                                .on_click(move |_, _, cx| {
+                                    if !dir.is_empty() {
+                                        cx.open_with_system(std::path::Path::new(&dir));
+                                    }
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(t::CLEAR_COMPLETED)
+                                .icon(Icon::new(Glyph::Trash))
+                                .disabled(!list_avail.clear_completed)
+                                .on_click(move |_, w, cx| {
+                                    let _ = s3.update(cx, |this, cx| this.clear_completed(w, cx));
+                                }),
+                        )
+                        .separator()
+                        .item(PopupMenuItem::new(t::SHORTCUTS).on_click(move |_, w, cx| {
+                            let _ = s4.update(cx, |this, cx| {
+                                this.pages.set_section(2);
+                                this.navigate(2, w, cx);
+                            });
+                        }))
+                    }),
+            )
+    }
+
+    pub(super) fn set_status_filter(&mut self, filter: list::StatusFilter, cx: &mut Context<Self>) {
+        let selected = self.selected(cx).map(|r| r.id());
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().list.set_status_filter(filter);
+            select(table, selected, cx);
+            cx.notify();
+        });
+        cx.notify();
     }
 
     pub(super) fn downloads(&self, w: &Window, cx: &Context<Self>) -> impl IntoElement {
@@ -411,14 +653,31 @@ impl Shell {
                     .border_t_1()
                     .border_color(border)
                     .child(
-                        div().flex_1().min_w_0().h_full().child(
-                            DataTable::new(&self.table)
-                                .accessibility_label(t::DOWNLOADS)
-                                .with_size(w.rem_size() * self.pages.row_height())
-                                .stripe(false)
-                                .bordered(false)
-                                .fixed_cols_border(false),
-                        ),
+                        div()
+                            .id("downloads-table-stage")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .on_hover(cx.listener(|this, hovered: &bool, w, cx| {
+                                if !*hovered && w.has_active_dialog(cx) {
+                                    return;
+                                }
+                                let selected = this.selected(cx).map(|r| r.id());
+                                this.table.update(cx, |table, cx| {
+                                    if table.delegate_mut().list.set_freeze_sort(*hovered) {
+                                        select(table, selected, cx);
+                                        cx.notify();
+                                    }
+                                });
+                            }))
+                            .child(
+                                DataTable::new(&self.table)
+                                    .accessibility_label(t::DOWNLOADS)
+                                    .with_size(w.rem_size() * self.pages.row_height())
+                                    .stripe(false)
+                                    .bordered(false)
+                                    .fixed_cols_border(false),
+                            ),
                     ),
             )
     }
@@ -621,46 +880,11 @@ pub(super) fn select(
     }
 }
 
-fn resume_label(row: &Row) -> &'static str {
-    if row.can_resume() && row.needs_restart() {
-        t::RESTART
-    } else {
-        t::RESUME
-    }
-}
-
-#[derive(Clone, Copy)]
-enum RowAction {
-    Pause,
-    Resume,
-    Retry,
-    Open,
-    Reveal,
-    Copy,
-    Details,
-    Remove,
-}
-
-impl RowAction {
-    fn enabled(self, row: &Row) -> bool {
-        match self {
-            Self::Pause => row.can_pause(),
-            Self::Resume => row.can_resume(),
-            Self::Retry => row.can_retry_now(),
-            Self::Open => row.can_open(),
-            Self::Reveal => row.target().is_some(),
-            Self::Copy => !row.url().is_empty(),
-            Self::Details => true,
-            Self::Remove => row.can_remove(),
-        }
-    }
-}
-
 impl Shell {
-    fn run_row_action(
+    pub(super) fn run_row_action(
         &mut self,
         id: i64,
-        action: RowAction,
+        action: RowCommand,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -671,7 +895,7 @@ impl Shell {
         let Some(row) = list
             .position(id)
             .and_then(|i| list.row(i))
-            .filter(|r| action.enabled(r))
+            .filter(|r| RowAvailability::evaluate(self.ready, Some(r)).enabled(action))
             .cloned()
         else {
             return;
@@ -681,16 +905,39 @@ impl Shell {
             table.focus_handle(cx).focus(w, cx);
         });
         match action {
-            RowAction::Pause => self.command(true, w, cx),
-            RowAction::Resume => self.command(false, w, cx),
-            RowAction::Retry => self.fault = self.controller.resume(id, false).err(),
-            RowAction::Open => open(&row, false, cx),
-            RowAction::Reveal => open(&row, true, cx),
-            RowAction::Copy => {
+            RowCommand::Pause => self.command(true, w, cx),
+            RowCommand::Resume => self.command(false, w, cx),
+            RowCommand::Retry => self.fault = self.controller.resume(id, false).err(),
+            RowCommand::Open => open(&row, false, cx),
+            RowCommand::Reveal => open(&row, true, cx),
+            RowCommand::CopyUrl => {
                 cx.write_to_clipboard(ClipboardItem::new_string(row.url().to_owned()))
             }
-            RowAction::Details => self.open_details(id, w, cx),
-            RowAction::Remove => self.remove_record(w, cx),
+            RowCommand::Details => self.open_details(id, w, cx),
+            RowCommand::Remove => self.remove_record(w, cx),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn clear_completed(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.ready || w.has_active_dialog(cx) {
+            return;
+        }
+        let ids: Vec<i64> = {
+            let list = &self.table.read(cx).delegate().list;
+            if !ListAvailability::evaluate(self.ready, list).clear_completed {
+                return;
+            }
+            list.visible_rows()
+                .filter(|r| r.state() == TaskState::Completed && r.can_remove())
+                .map(Row::id)
+                .collect()
+        };
+        for id in ids {
+            if let Err(e) = self.controller.remove(id) {
+                self.fault = Some(e);
+                break;
+            }
         }
         cx.notify();
     }
@@ -704,6 +951,7 @@ impl Shell {
         };
         let weak = cx.weak_entity();
         let choice = std::rc::Rc::new(std::cell::Cell::new(false));
+        let avail = RowAvailability::evaluate(self.ready, Some(&row));
         w.open_alert_dialog(cx, move |alert, _, _| {
             let weak = weak.clone();
             let id = row.id();
@@ -712,27 +960,29 @@ impl Shell {
             let confirmed = row.clone();
             let description = if delete {
                 t::DELETE_INFO
-            } else if row.target().is_some() && !row.can_delete_file() {
+            } else if row.target().is_some() && !avail.delete_file {
                 t::ONLY_RECORD
             } else {
                 t::KEEP_FILE
             };
             alert
                 .title(t::remove_title(row.name()))
-                .description(v_flex().gap_3().child(description).when(
-                    row.can_delete_file(),
-                    |view| {
-                        view.child(
-                            component::checkbox::Checkbox::new("remove-file")
-                                .label(t::WITH_FILE)
-                                .checked(delete)
-                                .on_change(move |value, w, _| {
-                                    option.set(*value);
-                                    w.refresh()
-                                }),
-                        )
-                    },
-                ))
+                .description(
+                    v_flex()
+                        .gap_3()
+                        .child(description)
+                        .when(avail.delete_file, |view| {
+                            view.child(
+                                component::checkbox::Checkbox::new("remove-file")
+                                    .label(t::WITH_FILE)
+                                    .checked(delete)
+                                    .on_change(move |value, w, _| {
+                                        option.set(*value);
+                                        w.refresh()
+                                    }),
+                            )
+                        }),
+                )
                 .confirm()
                 .ok_text(if delete { t::DELETE_FILE } else { t::REMOVE })
                 .when(delete, |alert| {
@@ -779,11 +1029,15 @@ impl Shell {
     }
 
     pub(super) fn batch(&mut self, pause: bool, w: &mut Window, cx: &mut Context<Self>) {
-        if !self.ready || self.pages.current != 0 || w.has_active_dialog(cx) {
+        if !self.ready || w.has_active_dialog(cx) {
             return;
         }
         let list = &self.table.read(cx).delegate().list;
-        for row in (0..list.count()).filter_map(|i| list.row(i)) {
+        let avail = ListAvailability::evaluate(self.ready, list);
+        if (pause && !avail.pause_all) || (!pause && !avail.resume_all) {
+            return;
+        }
+        for row in list.visible_rows() {
             let result = if pause && row.can_pause() {
                 self.controller.pause(row.id())
             } else if !pause && row.state() == TaskState::Paused && !row.needs_restart() {
@@ -906,7 +1160,7 @@ pub(super) fn open(row: &Row, reveal: bool, cx: &App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{detail_percent, widths};
+    use super::{Segment, detail_percent, segment_spans, widths};
     #[test]
     fn detail_does_not_round_unfinished_download_to_complete() {
         assert_eq!(detail_percent(99.999), "99.9%");
@@ -921,5 +1175,28 @@ mod tests {
         assert_eq!(narrow[2], px(240.));
         assert_eq!(narrow[3], wide[3]);
         assert_eq!(wide.into_iter().sum::<gpui_kit::Pixels>(), px(1120.));
+    }
+    #[test]
+    fn segmented_bar_maps_unequal_byte_ranges_proportionally() {
+        let segs = [
+            Segment {
+                start: 0,
+                end: Some(800),
+                committed_offset: 200,
+            },
+            Segment {
+                start: 800,
+                end: Some(1000),
+                committed_offset: 1000,
+            },
+        ];
+        let spans = segment_spans(&segs, 1000);
+        assert_eq!(spans.len(), 2);
+        assert!((spans[0].weight - 0.8).abs() < 1e-6);
+        assert!((spans[0].fill - 0.25).abs() < 1e-6);
+        assert!(!spans[0].complete);
+        assert!((spans[1].weight - 0.2).abs() < 1e-6);
+        assert!((spans[1].fill - 1.0).abs() < 1e-6);
+        assert!(spans[1].complete);
     }
 }

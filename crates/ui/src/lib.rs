@@ -1,4 +1,5 @@
 //! Desktop views and interaction.
+mod command;
 mod copy;
 mod downloads;
 mod draft;
@@ -46,7 +47,12 @@ gpui_kit::actions!(
         Statistics,
         Settings,
         NextPage,
-        PreviousPage
+        PreviousPage,
+        FilterAll,
+        FilterActive,
+        FilterWaiting,
+        FilterCompleted,
+        FilterAbnormal
     ]
 );
 
@@ -94,6 +100,11 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                 KeyBinding::new("ctrl-,", Settings, Some("Rainfall")),
                 KeyBinding::new("ctrl-tab", NextPage, Some("Rainfall")),
                 KeyBinding::new("ctrl-shift-tab", PreviousPage, Some("Rainfall")),
+                KeyBinding::new("alt-1", FilterAll, Some("Rainfall")),
+                KeyBinding::new("alt-2", FilterActive, Some("Rainfall")),
+                KeyBinding::new("alt-3", FilterWaiting, Some("Rainfall")),
+                KeyBinding::new("alt-4", FilterCompleted, Some("Rainfall")),
+                KeyBinding::new("alt-5", FilterAbnormal, Some("Rainfall")),
             ]);
             use rainfall_app::desktop::{Action, Desktop};
             let rgb = cx.theme().link.to_rgb();
@@ -366,6 +377,21 @@ impl Render for Shell {
                 this.search.focus_handle(cx).focus(w, cx);
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &FilterAll, _, cx| {
+                this.set_status_filter(list::StatusFilter::All, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FilterActive, _, cx| {
+                this.set_status_filter(list::StatusFilter::Active, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FilterWaiting, _, cx| {
+                this.set_status_filter(list::StatusFilter::Waiting, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FilterCompleted, _, cx| {
+                this.set_status_filter(list::StatusFilter::Completed, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FilterAbnormal, _, cx| {
+                this.set_status_filter(list::StatusFilter::Abnormal, cx)
+            }))
             .child(
                 TitleBar::new().h_12().child(
                     h_flex()
@@ -414,7 +440,8 @@ impl Render for Shell {
                     )
                     .child(div().flex_1())
                     .when(self.pages.current == 0, |bar| {
-                        bar.child(self.download_controls(cx))
+                        bar.child(self.filter_pills(cx))
+                            .child(self.download_controls(cx))
                     }),
             )
             .child(match self.pages.current {
