@@ -7,7 +7,7 @@ use crate::{
     writer::{Position, Run, WriteError},
 };
 use TaskState::*;
-pub use rainfall_domain::{LocalFile, Priority, TaskRecord, TaskState};
+pub use rainfall_domain::{LocalFile, Priority, Segment, TaskRecord, TaskState};
 use rainfall_domain::{SegmentMap, TaskStateMachine};
 use std::{
     collections::{BTreeMap, HashMap},

@@ -8,12 +8,18 @@ use std::{
 use tokio::sync::watch;
 
 pub const RATES: [i64; 6] = [0, 1_000_000, 2_000_000, 5_000_000, 10_000_000, 20_000_000];
+pub const REFRESH_INTERVALS: [u16; 3] = [500, 1000, 2000];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
     version: u32,
     pub theme: usize,
+    pub backdrop: usize,
+    pub palette: Option<String>,
+    pub font_size: u8,
+    pub scale: u8,
+    pub refresh_ms: u16,
     pub density: usize,
     pub overview: usize,
     pub parallel: usize,
@@ -30,6 +36,11 @@ impl Default for Preferences {
         Self {
             version: 1,
             theme: 0,
+            backdrop: 0,
+            palette: None,
+            font_size: 13,
+            scale: 100,
+            refresh_ms: 1000,
             density: 0,
             overview: 0,
             parallel: 3,
@@ -57,7 +68,12 @@ impl Preferences {
         if p.directory
             .as_deref()
             .is_some_and(|d| !Path::new(d).is_absolute())
-            || p.theme > 2
+            || p.theme > 3
+            || p.backdrop > 2
+            || p.palette.as_deref().is_some_and(|c| c.len() > 64)
+            || !(11..=20).contains(&p.font_size)
+            || !(80..=150).contains(&p.scale)
+            || !REFRESH_INTERVALS.contains(&p.refresh_ms)
             || p.density > 2
             || p.overview > 2
             || !(1..=10).contains(&p.parallel)
@@ -150,16 +166,28 @@ mod tests {
         let mut p = Preferences::load(&path).unwrap();
         p.save(&path).unwrap();
         p.directory = Some(dir.to_string_lossy().into_owned());
-        p.theme = 2;
+        p.theme = 3;
+        p.backdrop = 1;
+        p.palette = Some("RF1-B7EAD4-73BDF5-303438-EEF5FB-A3ADBB".into());
+        p.font_size = 15;
+        p.scale = 125;
+        p.refresh_ms = 500;
         p.rate = RATES[3];
         p.keep = false;
         p.save(&path).unwrap();
         assert_eq!(Preferences::load(&path).unwrap(), p);
+        fs::write(&path, r#"{"version":1,"theme":2}"#).unwrap();
+        assert_eq!(Preferences::load(&path).unwrap().font_size, 13);
         for invalid in [
             r#"{"version":1,"directory":"relative"}"#,
             "{",
             r#"{"version":2}"#,
             r#"{"version":1,"density":3}"#,
+            r#"{"version":1,"theme":4}"#,
+            r#"{"version":1,"backdrop":3}"#,
+            r#"{"version":1,"font_size":9}"#,
+            r#"{"version":1,"scale":200}"#,
+            r#"{"version":1,"refresh_ms":333}"#,
         ] {
             fs::write(&path, invalid).unwrap();
             let (s, worker) = Settings::open(Some(dir.clone()));

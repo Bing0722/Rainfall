@@ -7,9 +7,9 @@ mod settings;
 use TaskState::*;
 use directories::{BaseDirs, UserDirs};
 use rainfall_engine::scheduler::{self, Event, Handle, Spec, TaskRecord, TaskStore};
-pub use rainfall_engine::scheduler::{Fault, LocalFile, TaskState};
+pub use rainfall_engine::scheduler::{Fault, LocalFile, Segment, TaskState};
 pub use releases::{Release, valid_repository};
-pub use settings::{Preferences, RATES};
+pub use settings::{Preferences, RATES, REFRESH_INTERVALS};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -23,6 +23,7 @@ pub struct Controller {
     settings: settings::Settings,
     releases: releases::Releases,
     downloads: String,
+    portable: bool,
 }
 impl Controller {
     pub fn set_rate(&self, id: Option<i64>, rate: i64) -> Result<(), Fault> {
@@ -41,6 +42,9 @@ impl Controller {
         self.preferences()
             .directory
             .unwrap_or_else(|| self.downloads.clone())
+    }
+    pub fn is_portable(&self) -> bool {
+        self.portable
     }
     pub fn create(
         &self,
@@ -124,6 +128,7 @@ pub fn start_with_directories<S: TaskStore>(
     }
     let (handle, inbox, events) = scheduler::channels();
     let (done, finished) = mpsc::channel();
+    let portable = default_downloads.is_some();
     let downloads = default_downloads
         .or_else(|| UserDirs::new()?.download_dir().map(PathBuf::from))
         .map(|path| path.display().to_string())
@@ -154,6 +159,7 @@ pub fn start_with_directories<S: TaskStore>(
             releases,
             downloads,
             settings,
+            portable,
         },
         Feed {
             activation: Default::default(),
@@ -251,6 +257,18 @@ impl Row {
     }
     pub fn resumable(&self) -> bool {
         self.record.validator.is_some()
+    }
+    pub fn validator(&self) -> Option<&str> {
+        self.record.validator.as_deref()
+    }
+    pub fn segments(&self) -> &[Segment] {
+        self.record.segments.rows()
+    }
+    pub fn retries(&self) -> u8 {
+        self.record.retries
+    }
+    pub fn created_at(&self) -> i64 {
+        self.record.created_at
     }
 }
 

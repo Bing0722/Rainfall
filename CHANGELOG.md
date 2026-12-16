@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.6.38] - 2026-12-16
+
+- feat(app): 暴露分段只读快照与主题材质偏好
+
+变更文件：新增 0、修改 8、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/desktop.rs`
+- 修改 `crates/app/src/lib.rs`
+- 修改 `crates/app/src/settings.rs`
+- 修改 `crates/engine/src/scheduler.rs`
+
 ## [0.6.37] - 2026-12-16
 
 - docs(ui): 参考 Token Monitor 重构多表面界面框架与卡片舞台

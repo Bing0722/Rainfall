@@ -354,6 +354,7 @@ pub fn fixture() -> (Controller, Feed) {
             releases: crate::releases::Releases::channel().0,
             downloads: String::new(),
             settings: crate::settings::Settings::open(None).0,
+            portable: false,
         },
         Feed {
             activation: Default::default(),
