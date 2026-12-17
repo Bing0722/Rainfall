@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [0.6.44] - 2026-12-17
+
+- docs(agent): 要求每次更新补齐关键逻辑的中文注释
+
+变更文件：新增 0、修改 5、删除 0
+
+- 修改 `AGENTS.md`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+
 ## [0.6.43] - 2026-12-17
 
 - feat(ui): 重构分带统计仪表盘与五种子调色设置页
