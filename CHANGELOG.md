@@ -6,6 +6,22 @@
 
 ## [Unreleased]
 
+## [0.6.47] - 2026-12-17
+
+- ci(release): 主分支升版时自动发布 Windows 轻量版
+
+变更文件：新增 2、修改 7、删除 0
+
+- 新增 `.github/workflows/release.yml`
+- 新增 `scripts/release-plan.ps1`
+- 修改 `AGENTS.md`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `"docs/06-\345\267\245\347\250\213\344\270\216\344\272\244\344\273\230.md"`
+- 修改 `"docs/07-\350\256\276\350\256\241\345\206\263\347\255\226.md"`
+
 ## [0.6.46] - 2026-12-17
 
 - fix(app): 将更新源固定为 Rainfall 官方 GitHub 仓库

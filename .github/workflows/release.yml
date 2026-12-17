@@ -1,0 +1,87 @@
+name: Release Rainfall Lite
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      versions: ${{ steps.plan.outputs.versions }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        shell: pwsh
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          $versions = @(./scripts/release-plan.ps1 -Before $env:BEFORE -After $env:GITHUB_SHA)
+          "versions=$(ConvertTo-Json -InputObject $versions -Compress)" >> $env:GITHUB_OUTPUT
+
+  release:
+    needs: plan
+    if: needs.plan.outputs.versions != '[]'
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.versions) }}
+    env:
+      VERSION: ${{ matrix.version }}
+      COMMIT: ${{ matrix.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            target/lite
+          key: windows-x64-lite-${{ hashFiles('Cargo.lock') }}
+          restore-keys: windows-x64-lite-
+      - name: Build Windows x64 Lite
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup default stable-x86_64-pc-windows-msvc
+          $workspace = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          if (($workspace.packages | Where-Object name -eq rainfall).version -cne $env:VERSION) {
+            throw 'Cargo version differs from VERSION'
+          }
+          ./scripts/package.cmd
+      - name: Publish verified executable
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tag = "v$env:VERSION"
+          $exe = 'dist/Rainfall/Rainfall.exe'
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash
+          $notes = "Windows x64 轻量版，下载 Rainfall.exe 到可写目录后运行。`n`nSHA-256: $hash"
+          $flags = @()
+          if ($env:VERSION.Contains('-')) { $flags += '--prerelease' }
+          # 并行推送或重跑较早的版本时，不将正式更新渠道回退。
+          $releases = gh release list --limit 100 --json tagName,isDraft,isLatest | ConvertFrom-Json
+          if ($releases | Where-Object { $_.tagName -ceq $tag -and !$_.isDraft }) {
+            Write-Host "$tag already published"
+            exit 0
+          }
+          $latest = ($releases | Where-Object isLatest).tagName
+          if ($latest -and [semver]$latest.TrimStart('v') -gt [semver]$env:VERSION) {
+            $flags += '--latest=false'
+          }
+          gh release create $tag $exe --target $env:COMMIT --title "Rainfall Lite $tag" --notes $notes @flags

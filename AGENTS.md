@@ -328,11 +328,11 @@ version.workspace = true    # 各 crate 一律这样写，不要各自硬编码�
 - 标题**必须**是 Conventional Commits 形式：`<type>(<scope>): <中文说明>`，type ∈ feat/fix/docs/refactor/perf/test/build/ci/style/chore/revert。标题写清动作与结果，不写"更新代码"。
 - `-Bump` 省略时为 `auto`，固定升级 `patch`，包括 `feat` 与带 `!` 的提交；大更新须显式指定 `-Bump minor`，稳定版发布须显式指定 `-Bump major`。
 - 正文由脚本按暂存内容生成（新增/修改/删除的文件），不需要手工维护。
-- **默认不打标签**：常规工作单元的提交只升版本、写 CHANGELOG。标签是**发布点**，靠 `-Tag` 显式请求。
+- **本地默认不打标签**：推送到 `main` 后，GitHub Actions 为每个升版提交自动打标签并发布轻量版（ADR-028）。无需手动指定 `-Tag`。
 - 默认不推送；需要推送时加 `-Push`（远程必须已配置）。带 `-Tag` 时标签一并推送。
 - 参数：`-Tag` 打 `vX.Y.Z` 注释标签；`-Path <路径>` 只提交指定路径（`VERSION` 与 `Cargo.toml` 始终随本次提交）；`-SkipChecks` 跳过 `cargo fmt --check`；`-AllowEmpty` 允许空提交；`-DryRun` 只打印计划。
 
-**为什么不默认打标签**：一个设计推进会产出十几个工作单元提交，若每个都打标签，标签会从"可交付的里程碑"退化成"提交计数器"。版本号用于追踪每一步，标签用于标记值得交付的点。
+开发分支不会触发自动发布。推送到 `main` 即进入发布流程，仍须获得推送授权。
 
 ```powershell
 # 常规工作单元：只提交
