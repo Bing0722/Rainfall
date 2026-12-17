@@ -484,7 +484,7 @@ impl Shell {
                     .child(edition)
                     .child(t::global_limit_status(limit))
                     .when_some(
-                        pages::release_link(self.controller.release()),
+                        pages::release_link("release-link", self.controller.release()),
                         |bar, link| bar.child(link),
                     )
                     .when_some(self.fault, |view, e| {

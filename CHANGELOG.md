@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [0.6.48] - 2026-12-17
+
+- fix(ui): 在检查更新按钮旁显示新版发布链接
+
+变更文件：新增 0、修改 7、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/pages.rs`
+- 修改 `"docs/05-\347\225\214\351\235\242\350\256\276\350\256\241.md"`
+
 ## [0.6.47] - 2026-12-17
 
 - ci(release): 主分支升版时自动发布 Windows 轻量版

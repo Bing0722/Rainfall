@@ -126,10 +126,11 @@ impl Customizer {
     }
 }
 
-pub(super) fn release_link(status: Release) -> Option<component::link::Link> {
+/// 设置页与底栏可能同时可见，两个入口共享检查结果但各自保留交互状态。
+pub(super) fn release_link(id: &'static str, status: Release) -> Option<component::link::Link> {
     if let Release::Available { url, version } = status {
         Some(
-            component::link::Link::new("release-link")
+            component::link::Link::new(id)
                 .href(url)
                 .child(t::available(&version)),
         )
@@ -1205,8 +1206,17 @@ impl Shell {
                                                         cx.notify();
                                                     })),
                                             )
-                                            .child(
-                                                div().text_xs().text_color(muted).child(message),
+                                            .when(!message.is_empty(), |row| {
+                                                row.child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(muted)
+                                                        .child(message),
+                                                )
+                                            })
+                                            .when_some(
+                                                release_link("settings-release-link", status),
+                                                |row, link| row.child(link),
                                             ),
                                     )
                                     .child(
@@ -1332,7 +1342,24 @@ impl Limits {
 
 #[cfg(test)]
 mod tests {
-    use super::{Limits, Pages, t};
+    use super::{Limits, Pages, Release, release_link, t};
+
+    #[test]
+    fn release_link_requires_an_available_update() {
+        let id = "settings-release-link";
+        assert!(release_link(id, Release::Current).is_none());
+        assert!(release_link(id, Release::Unavailable).is_none());
+        assert!(
+            release_link(
+                id,
+                Release::Available {
+                    version: "1.0.0".into(),
+                    url: format!("{}/releases/latest", rainfall_app::REPOSITORY),
+                }
+            )
+            .is_some()
+        );
+    }
     #[test]
     fn overview_reserves_ten_rows_regardless_of_task_count() {
         let mut pages = Pages::default();
