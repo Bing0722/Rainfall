@@ -62,16 +62,37 @@ jobs:
             throw 'Cargo version differs from VERSION'
           }
           ./scripts/package.cmd
-      - name: Publish verified executable
+      - name: Verify Lite ZIP
+        shell: pwsh
+        run: |
+          $exe = 'dist/Rainfall/Rainfall.exe'
+          $zip = "dist/Rainfall-v$env:VERSION-windows-x64-lite.zip"
+          # 仅收录构建出的单文件，避免把便携目录中的用户数据一并发布。
+          Compress-Archive -LiteralPath $exe -DestinationPath $zip -CompressionLevel Optimal
+          $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+          $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip).Path)
+          try {
+            if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -cne 'Rainfall.exe') {
+              throw 'Unexpected Lite archive contents'
+            }
+            $stream = $archive.Entries[0].Open()
+            try {
+              if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $exeHash) {
+                throw 'Archived executable failed SHA-256 verification'
+              }
+            } finally { $stream.Dispose() }
+          } finally { $archive.Dispose() }
+          "LITE_ZIP=$zip" >> $env:GITHUB_ENV
+          "EXE_HASH=$exeHash" >> $env:GITHUB_ENV
+      - name: Publish verified ZIP
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $tag = "v$env:VERSION"
-          $exe = 'dist/Rainfall/Rainfall.exe'
-          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash
-          $notes = "Windows x64 轻量版，下载 Rainfall.exe 到可写目录后运行。`n`nSHA-256: $hash"
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $env:LITE_ZIP).Hash
+          $notes = "Windows x64 轻量版。下载 ZIP，解压到可写目录后运行 Rainfall.exe。`n`n- ZIP SHA-256: $hash`n- Rainfall.exe SHA-256: $env:EXE_HASH"
           $flags = @()
           if ($env:VERSION.Contains('-')) { $flags += '--prerelease' }
           # 并行推送或重跑较早的版本时，不将正式更新渠道回退。
@@ -84,4 +105,4 @@ jobs:
           if ($latest -and [semver]$latest.TrimStart('v') -gt [semver]$env:VERSION) {
             $flags += '--latest=false'
           }
-          gh release create $tag $exe --target $env:COMMIT --title "Rainfall Lite $tag" --notes $notes @flags
+          gh release create $tag $env:LITE_ZIP --target $env:COMMIT --title "Rainfall Lite $tag" --notes $notes @flags
