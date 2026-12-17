@@ -14,26 +14,10 @@ pub enum Release {
     },
     Unavailable,
     Failed,
-    Invalid,
 }
 
-pub fn valid_repository(input: &str) -> bool {
-    repository(input).is_some()
-}
-fn repository(input: &str) -> Option<&str> {
-    let path = input
-        .trim()
-        .strip_prefix("https://github.com/")?
-        .trim_end_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path);
-    let (owner, name) = path.split_once('/')?;
-    let valid = |v: &str| {
-        !matches!(v, "" | "." | "..")
-            && v.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-    };
-    (valid(owner) && valid(name)).then_some(path)
-}
+/// 更新检查与界面链接共用固定来源，旧配置不能改写请求目标。
+pub const REPOSITORY: &str = "https://github.com/Bing0722/Rainfall";
 
 fn compare(path: &str, body: &[u8], current: &str) -> Option<Release> {
     #[derive(serde::Deserialize)]
@@ -126,27 +110,19 @@ async fn decode(path: &str, mut response: reqwest::Response) -> Option<Release> 
     compare(path, &body, env!("CARGO_PKG_VERSION"))
 }
 
-/// Replacing the requested source cancels the previous lookup, including on clear.
+/// 通道仅传递检查请求，重复点击时取消尚未完成的查询。
 #[derive(Clone)]
 pub(crate) struct Releases {
-    request: watch::Sender<String>,
+    request: watch::Sender<()>,
     result: watch::Receiver<Release>,
 }
 impl Releases {
     pub fn channel() -> (Self, impl Future<Output = ()> + Send + 'static) {
-        let (request, mut rx) = watch::channel(String::new());
+        let (request, mut rx) = watch::channel(());
         let (tx, result) = watch::channel(Release::Idle);
         (Self { request, result }, async move {
             while rx.changed().await.is_ok() {
-                let source = rx.borrow_and_update().clone();
-                let Some(path) = repository(&source) else {
-                    tx.send_replace(if source.is_empty() {
-                        Release::Idle
-                    } else {
-                        Release::Invalid
-                    });
-                    continue;
-                };
+                let path = REPOSITORY.trim_start_matches("https://github.com/");
                 tx.send_replace(Release::Checking);
                 tokio::select! {
                     biased;
@@ -156,22 +132,16 @@ impl Releases {
             }
         })
     }
-    pub fn check(&self, address: String) {
-        self.request.send_replace(address);
+    pub fn check(&self) {
+        self.request.send_replace(());
     }
 }
 impl super::Controller {
     pub fn release(&self) -> Release {
         self.releases.result.borrow().clone()
     }
-    pub fn check_updates(&self, address: &str) -> bool {
-        let address = address.trim();
-        if !address.is_empty() && repository(address).is_none() {
-            return false;
-        }
-        self.configure(|p| p.repository = address.to_owned());
-        self.releases.check(address.to_owned());
-        true
+    pub fn check_updates(&self) {
+        self.releases.check();
     }
 }
 
@@ -216,24 +186,19 @@ mod tests {
         }
     }
     #[test]
-    fn accepts_only_public_github_paths() {
-        assert_eq!(
-            repository("https://github.com/example/Rainfall.git/"),
-            Some("example/Rainfall")
+    fn legacy_settings_cannot_override_release_source() {
+        let prefs: crate::Preferences = serde_json::from_str(
+            r#"{"repository":"https://github.com/other/project","automatic":false}"#,
+        )
+        .unwrap();
+        assert!(!prefs.automatic);
+        assert!(
+            serde_json::to_value(prefs)
+                .unwrap()
+                .get("repository")
+                .is_none()
         );
-        for suffix in [
-            "../a",
-            "foo/..",
-            "a/b?token=x",
-            "a/b#main",
-            "a/b/c",
-            "a/",
-            "/b",
-            "a/%2F",
-        ] {
-            assert!(repository(&format!("https://github.com/{suffix}")).is_none());
-        }
-        assert!(repository("https://github.com.example/foo/bar").is_none());
+        assert_eq!(REPOSITORY, "https://github.com/Bing0722/Rainfall");
     }
     #[test]
     fn release_redirect_must_belong_to_source() {

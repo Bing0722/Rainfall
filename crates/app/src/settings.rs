@@ -27,7 +27,6 @@ pub struct Preferences {
     pub retries: u8,
     pub rate: i64,
     pub keep: bool,
-    pub repository: String,
     pub automatic: bool,
     pub directory: Option<String>,
 }
@@ -48,7 +47,6 @@ impl Default for Preferences {
             retries: 5,
             rate: 0,
             keep: true,
-            repository: String::new(),
             automatic: true,
             directory: None,
         }

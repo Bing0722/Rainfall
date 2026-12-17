@@ -8,7 +8,7 @@ use TaskState::*;
 use directories::{BaseDirs, UserDirs};
 use rainfall_engine::scheduler::{self, Event, Handle, Spec, TaskRecord, TaskStore};
 pub use rainfall_engine::scheduler::{Fault, LocalFile, Segment, TaskState};
-pub use releases::{Release, valid_repository};
+pub use releases::{REPOSITORY, Release};
 pub use settings::{Preferences, RATES, REFRESH_INTERVALS};
 use std::{
     collections::HashMap,
@@ -123,8 +123,8 @@ pub fn start_with_directories<S: TaskStore>(
     let (settings, writer) = settings::Settings::open(directory);
     let p = settings.snapshot();
     let (releases, worker) = releases::Releases::channel();
-    if p.automatic && !p.repository.is_empty() {
-        releases.check(p.repository.clone());
+    if p.automatic {
+        releases.check();
     }
     let (handle, inbox, events) = scheduler::channels();
     let (done, finished) = mpsc::channel();

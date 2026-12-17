@@ -244,7 +244,6 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
 
 struct Shell {
     focus: FocusHandle,
-    repository: Entity<InputState>,
     search: Entity<InputState>,
     table: Entity<TableState<downloads::Downloads>>,
     draft: draft::Draft,
@@ -262,13 +261,6 @@ struct Shell {
 
 impl Shell {
     fn new(window: &mut Window, cx: &mut Context<Self>, controller: Controller) -> Self {
-        let repository = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("https://github.com/owner/repo")
-                .default_value(controller.preferences().repository)
-        });
-        cx.subscribe(&repository, |_, _, _: &InputEvent, cx| cx.notify())
-            .detach();
         let prefs = controller.preferences();
         let pages = pages::Pages::restored(&prefs);
         theme::sync(&prefs, window, cx);
@@ -327,7 +319,6 @@ impl Shell {
         let customizer = pages::Customizer::new(window, cx);
         Self {
             focus,
-            repository,
             search,
             table,
             draft: draft::Draft::new(window, cx, controller.clone()),

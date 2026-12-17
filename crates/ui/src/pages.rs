@@ -1167,24 +1167,13 @@ impl Shell {
                             )
                         })
                         .when(section == 3, |view| {
-                            let address = self.repository.read(cx).value();
-                            let changed = address.trim() != prefs.repository;
                             let status = self.controller.release();
-                            let invalid = !address.trim().is_empty()
-                                && !rainfall_app::valid_repository(&address);
-                            let message = if invalid {
-                                t::INVALID_REPO
-                            } else if changed {
-                                ""
-                            } else {
-                                match &status {
-                                    Release::Checking => t::CHECKING,
-                                    Release::Current => t::CURRENT,
-                                    Release::Failed => t::CHECK_FAILED,
-                                    Release::Unavailable => t::MISSING_RELEASE,
-                                    Release::Invalid => t::INVALID_REPO,
-                                    _ => "",
-                                }
+                            let message = match &status {
+                                Release::Checking => t::CHECKING,
+                                Release::Current => t::CURRENT,
+                                Release::Failed => t::CHECK_FAILED,
+                                Release::Unavailable => t::MISSING_RELEASE,
+                                _ => "",
                             };
                             view.child(
                                 hero::whisper_card(cx)
@@ -1197,7 +1186,11 @@ impl Shell {
                                         v_flex()
                                             .gap_1p5()
                                             .child(div().text_xs().child(t::REPOSITORY))
-                                            .child(Input::new(&self.repository)),
+                                            .child(
+                                                component::link::Link::new("project-repository")
+                                                    .href(rainfall_app::REPOSITORY)
+                                                    .child(rainfall_app::REPOSITORY),
+                                            ),
                                     )
                                     .child(
                                         h_flex()
@@ -1205,38 +1198,15 @@ impl Shell {
                                             .child(
                                                 Button::new("check-release")
                                                     .small()
-                                                    .label(
-                                                        if changed && address.trim().is_empty() {
-                                                            t::CLEAR_REPO
-                                                        } else if changed {
-                                                            t::SAVE_CHECK
-                                                        } else {
-                                                            t::CHECK_NOW
-                                                        },
-                                                    )
-                                                    .disabled(
-                                                        invalid
-                                                            || (!changed
-                                                                && (address.trim().is_empty()
-                                                                    || status
-                                                                        == Release::Checking)),
-                                                    )
+                                                    .label(t::CHECK_NOW)
+                                                    .disabled(status == Release::Checking)
                                                     .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.controller.check_updates(
-                                                            &this.repository.read(cx).value(),
-                                                        );
+                                                        this.controller.check_updates();
                                                         cx.notify();
                                                     })),
                                             )
                                             .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(if invalid {
-                                                        theme.danger
-                                                    } else {
-                                                        muted
-                                                    })
-                                                    .child(message),
+                                                div().text_xs().text_color(muted).child(message),
                                             ),
                                     )
                                     .child(
