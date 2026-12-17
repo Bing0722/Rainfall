@@ -128,9 +128,11 @@ impl Prepared {
                         }
                     },
                     Some(block)=rx.recv()=>{
+                        // 各段独立读取，在汇入同一写队列时才能确定跨段的提交顺序。
                         sequence+=1;
                         let pos=Position{run,sequence,segment:block.segment,offset:block.offset};
                         let receipt=writer.enqueue(pos,block.data).await?;
+                        // 调度器和分段读取者共用同一份成功回执，重试起点才会与已写进度一致。
                         let written=receipt.await.map_err(|_|WriteError::Stopped)??;
                         progress(written);
                         let _=block.ack.send(written.offset);

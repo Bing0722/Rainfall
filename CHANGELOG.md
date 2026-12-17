@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [0.6.45] - 2026-12-17
+
+- docs(engine): 补充分段写入进度确认的中文注释
+
+变更文件：新增 0、修改 7、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/engine/src/scheduler.rs`
+- 修改 `crates/engine/src/transfer/parallel.rs`
+- 修改 `crates/engine/src/writer.rs`
+
 ## [0.6.44] - 2026-12-17
 
 - docs(agent): 要求每次更新补齐关键逻辑的中文注释

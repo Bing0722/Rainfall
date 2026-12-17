@@ -9,13 +9,15 @@ use tokio::{
 pub const MAX_BLOCK: usize = 256 * 1024;
 const QUEUE_DEPTH: usize = 8;
 
+/// 同一任务可以多次执行。写入者只接收本代的数据，避免旧请求污染重建后的文件。
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct Run {
     pub task_id: i64,
     pub generation: i64,
 }
 
-/// Sequence numbers are assigned in submission order by the scheduler.
+/// 传输层按提交顺序分配序号，同一代的所有分段共用一条递增序列。
+/// `offset` 是绝对文件偏移。提交时指向块首，成功回执中指向块尾的下一个字节。
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct Position {
     pub run: Run,
@@ -55,6 +57,7 @@ struct Block {
     reply: oneshot::Sender<Receipt>,
 }
 
+/// 写入者退出时的最终段表。即使写入失败，之前完整写入的块仍计入进度。
 #[derive(Debug)]
 pub struct Drain {
     pub run: Run,
@@ -62,14 +65,15 @@ pub struct Drain {
     pub failure: Option<WriteError>,
 }
 
-/// One queue owns the only writable handle for a run. Await drain before reuse.
+/// 每代只有一个写入者持有可写句柄，保证定位和写入不会被其他分段打断。
+/// 重用或重建文件前必须等待 [Writer::drain]，过滤旧回执无法阻止旧句柄写盘。
 pub struct Writer {
     sender: mpsc::Sender<Block>,
     worker: JoinHandle<Drain>,
 }
 
 impl Writer {
-    /// Start on the engine runtime with a verified file and validated checkpoint.
+    /// 调用方须先核对文件身份和检查点，再在引擎运行时启动写入者。
     pub fn start<W: Write + Seek + Send + 'static>(
         run: Run,
         mut file: W,
@@ -81,6 +85,7 @@ impl Writer {
             let mut failure = None;
             while let Some(block) = receiver.blocking_recv() {
                 let pos = block.position;
+                // 先核对代次再更新序号，否则旧代的大序号会让本代的合法块被拒绝。
                 if pos.run != run || last.is_some_and(|seq| seq >= pos.sequence) {
                     let _ = block.reply.send(Err(WriteError::Stale));
                     continue;
@@ -102,8 +107,8 @@ impl Writer {
         Self { sender, worker }
     }
 
-    /// Await capacity before requesting the next network block. A dropped
-    /// receipt does not cancel a write that has already been accepted.
+    /// 队列满时，调用方应等到入队后再读取下一块，限制网络缓冲占用。
+    /// 入队成功只表示已接收。丢弃回执不会取消写入，进度必须以成功回执为准。
     pub async fn enqueue(
         &mut self,
         position: Position,
@@ -124,6 +129,7 @@ impl Writer {
         Ok(receipt)
     }
 
+    /// 关闭入口并等待工作线程退出。调用方还要检查 [Drain::failure] 才能确认写入结果。
     pub async fn drain(self) -> Result<Drain, WriteError> {
         drop(self.sender);
         self.worker.await.map_err(|_| WriteError::Stopped)
@@ -144,10 +150,12 @@ fn write_block(
         .offset
         .checked_add(data.len() as i64)
         .ok_or(WriteError::InvalidBlock)?;
+    // 各段可以交错写入，但段内必须连续，否则恢复时会跳过中间未写的字节。
     if pos.offset != row.committed_offset || row.end.is_some_and(|limit| end > limit) {
         return Err(WriteError::InvalidBlock);
     }
     let offset = pos.offset as u64;
+    // 保留单次 write，避免 write_all 自动补写掩盖短写。失败时整块都不推进偏移（ADR-011）。
     if file.seek(SeekFrom::Start(offset))? != offset || file.write(data)? != data.len() {
         return Err(WriteError::DiskWrite);
     }

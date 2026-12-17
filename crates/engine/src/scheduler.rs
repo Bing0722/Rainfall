@@ -522,6 +522,8 @@ impl<S: TaskStore> Scheduler<S> {
         for (&id, active) in &mut self.active {
             let t = self.tasks.get_mut(&id).ok_or(Fault::Worker)?;
             if let Some(rx) = &mut active.progress {
+                // 快照按段排列，序号按写入顺序递增。例如两段依次读到 12、11，
+                // 若上次只处理到 10，两条都要接收，不能用刚看到的 12 过滤掉 11。
                 let previous = active.last;
                 for pos in rx.borrow_and_update().iter().flatten() {
                     if pos.run.task_id == id
@@ -609,6 +611,8 @@ impl<S: TaskStore> Scheduler<S> {
                 }
             }
             Fact::Drained(report) => {
+                // 暂停请求发出后，已入队的块仍可能写完。最终段表比上次采样更完整，
+                // 必须用它和终态一起提交，否则下次续传会重复下载这些块。
                 t.segments = report.segments;
                 let copy = t.clone();
                 match task::spawn_blocking(move || target::checkpoint(&copy))
