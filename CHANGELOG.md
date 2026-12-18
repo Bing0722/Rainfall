@@ -6,6 +6,26 @@
 
 ## [Unreleased]
 
+## [0.6.66] - 2026-12-18
+
+- feat(ui): 新增剪贴板自动识别弹窗、Ctrl+V 粘贴与拖放链接文件识别
+
+变更文件：新增 1、修改 12、删除 0
+
+- 新增 `crates/ui/src/intake.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/settings.rs`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/draft.rs`
+- 修改 `crates/ui/src/inspector.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/list.rs`
+- 修改 `crates/ui/src/pages.rs`
+
 ## [0.6.65] - 2026-12-18
 
 - fix(ui): 修复 Windows 长路径前缀导致打开所在文件夹无法定位文件的问题

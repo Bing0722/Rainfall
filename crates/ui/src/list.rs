@@ -107,6 +107,9 @@ impl TaskList {
     pub(super) fn by_id(&self, id: i64) -> Option<&Row> {
         self.rows.get(&id)
     }
+    pub(super) fn contains_url(&self, url: &str) -> bool {
+        self.rows.values().any(|r| r.url() == url)
+    }
     pub(super) fn visible_rows(&self) -> impl Iterator<Item = &Row> {
         self.visible.iter().filter_map(|id| self.rows.get(id))
     }

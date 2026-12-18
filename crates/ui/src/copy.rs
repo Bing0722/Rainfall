@@ -137,11 +137,12 @@ pub fn no_samples(range: usize) -> String {
     format!("最近 {} 没有下载数据", RANGES[range])
 }
 pub const SHORTCUTS: &str = "快捷键";
-pub const KEYS: [(&str, &str); 17] = [
+pub const KEYS: [(&str, &str); 18] = [
     ("切换页面", "Ctrl+1 / 2 / 3"),
     ("上一页 / 下一页", "Ctrl+Shift+Tab / Ctrl+Tab"),
     ("按状态筛选任务", "Alt+1 .. 5"),
     (NEW, "Ctrl+N"),
+    ("粘贴识别下载链接", "Ctrl+V"),
     (SEARCH, "Ctrl+F"),
     (DETAILS, "Ctrl+I"),
     ("设置", "Ctrl+,"),
@@ -395,6 +396,23 @@ pub const UNSAVED: &str = "设置无法保存，请检查 settings.json 的版�
 pub const DEFAULT_LOCATION: &str = "默认下载目录";
 pub const BROWSE: &str = "选择文件夹…";
 pub const SYSTEM_DIR: &str = "恢复默认";
+
+pub const CLIPBOARD_MONITOR: &str = "自动识别剪贴板链接";
+pub const INTAKE_TITLE_CLIPBOARD: &str = "从剪贴板识别到下载链接";
+pub const INTAKE_TITLE_PASTE: &str = "粘贴识别到下载链接";
+pub const INTAKE_TITLE_DROP: &str = "从拖放文件识别到下载链接";
+pub const INTAKE_IGNORE: &str = "忽略";
+pub const INTAKE_EDIT_DETAILS: &str = "编辑详情…";
+pub const INTAKE_DROP_EMPTY_TITLE: &str = "未识别到可下载链接";
+pub const INTAKE_DROP_EMPTY_BODY: &str = "拖放支持含 HTTP/HTTPS 链接的 .url 快捷方式或 .txt 文本文件；网页链接可直接复制或按 Ctrl+V 识别。";
+pub const INTAKE_PASTE_EMPTY_TITLE: &str = "剪贴板中没有有效下载链接";
+pub const INTAKE_PASTE_EMPTY_BODY: &str = "请先复制以 http:// 或 https:// 开头的下载链接。";
+pub fn intake_batch_summary(n: usize) -> String {
+    format!("共识别到 {n} 条下载链接，将统一保存到下方目录：")
+}
+pub fn intake_start_batch(n: usize) -> String {
+    format!("全部开始下载 ({n})")
+}
 
 pub const UPDATES: &str = "更新";
 pub const REPOSITORY: &str = "GitHub 仓库地址";

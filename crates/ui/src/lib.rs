@@ -5,6 +5,7 @@ mod downloads;
 mod draft;
 mod hero;
 mod inspector;
+mod intake;
 pub mod kit;
 mod list;
 mod pages;
@@ -45,6 +46,7 @@ gpui_kit::actions!(
         RemoveRecord,
         QuitApplication,
         NewDownload,
+        PasteUrl,
         Find,
         ClearSearch,
         Details,
@@ -96,6 +98,7 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                 KeyBinding::new("ctrl-c", CopyAddress, Some("DataTable")),
                 KeyBinding::new("ctrl-q", QuitApplication, None),
                 KeyBinding::new("ctrl-n", NewDownload, Some("Rainfall")),
+                KeyBinding::new("ctrl-v", PasteUrl, Some("Rainfall && !Input")),
                 KeyBinding::new("ctrl-f", Find, Some("Rainfall")),
                 KeyBinding::new("escape", ClearSearch, Some("Rainfall")),
                 KeyBinding::new("ctrl-i", Details, Some("Rainfall")),
@@ -224,7 +227,12 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                                 failed != controller.settings_failed() || status != release;
                             release = status;
                             failed = controller.settings_failed();
-                            if let Some((_, shell)) = &current {
+                            if let Some((handle, shell)) = &current {
+                                let _ = handle.update(cx, |_, w, cx| {
+                                    if w.is_window_active() {
+                                        shell.update(cx, |s, cx| s.poll_clipboard(w, cx));
+                                    }
+                                });
                                 let frozen = shell.read(cx).is_refresh_frozen();
                                 if changed || (sampled && !frozen) {
                                     shell.update(cx, |_, cx| cx.notify());
@@ -262,6 +270,8 @@ struct Shell {
     frozen_history: Option<traffic::History>,
     deferred_updates: Vec<Update>,
     inspected_id: Option<i64>,
+    /// 记录已处理或由本应用复制的剪贴板文本，避免重复弹窗打扰（ADR-032）。
+    last_clipboard: Option<String>,
 }
 
 impl Shell {
@@ -325,6 +335,13 @@ impl Shell {
             this.customizer.sync_from_active(w, cx);
         })
         .detach();
+        cx.observe_window_activation(window, |this, w, cx| {
+            if w.is_window_active() {
+                this.poll_clipboard(w, cx);
+            }
+        })
+        .detach();
+        let initial_clipboard = cx.read_from_clipboard().and_then(|item| item.text());
         let customizer = pages::Customizer::new(window, cx);
         let network = pages::NetworkEditor::new(&prefs.network, window, cx);
         Self {
@@ -342,8 +359,114 @@ impl Shell {
             frozen_history: None,
             deferred_updates: Vec::new(),
             inspected_id: None,
+            last_clipboard: initial_clipboard,
             pages,
         }
+    }
+
+    /// 统一复制任务链接并同步记录到 `last_clipboard`，防止本应用复制的链接自我触发识别弹窗。
+    pub(crate) fn copy_task_url(
+        &mut self,
+        url: &str,
+        name: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.last_clipboard = Some(url.to_owned());
+        cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned()));
+        self.notify_toast(
+            w,
+            cx,
+            toast::ToastKind::Success,
+            t::TOAST_COPIED_URL_TITLE,
+            name.to_owned(),
+        );
+    }
+
+    /// 检查剪贴板是否有尚未处理的新下载链接；仅在前台启用监听且无弹窗时自动弹出。
+    fn poll_clipboard(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.ready
+            || w.has_active_dialog(cx)
+            || !self.controller.preferences().clipboard_monitor
+        {
+            return;
+        }
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        if self.last_clipboard.as_deref() == Some(text.as_str()) {
+            return;
+        }
+        self.last_clipboard = Some(text.clone());
+        let list = &self.table.read(cx).delegate().list;
+        let urls: Vec<String> = intake::extract_http_urls(&text)
+            .into_iter()
+            .filter(|url| !list.contains_url(url))
+            .collect();
+        if !urls.is_empty() {
+            self.open_intake_dialog(intake::IntakeSource::Clipboard, urls, w, cx);
+        }
+    }
+
+    fn handle_paste_url(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.ready || w.has_active_dialog(cx) {
+            return;
+        }
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        self.last_clipboard = Some(text.clone());
+        let urls = intake::extract_http_urls(&text);
+        if urls.is_empty() {
+            self.notify_toast(
+                w,
+                cx,
+                toast::ToastKind::Info,
+                t::INTAKE_PASTE_EMPTY_TITLE,
+                t::INTAKE_PASTE_EMPTY_BODY,
+            );
+        } else {
+            self.open_intake_dialog(intake::IntakeSource::Paste, urls, w, cx);
+        }
+    }
+
+    fn handle_external_drop(
+        &mut self,
+        paths: &ExternalPaths,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.ready || w.has_active_dialog(cx) {
+            return;
+        }
+        let dropped: Vec<std::path::PathBuf> = paths.paths().to_vec();
+        if dropped.is_empty() {
+            return;
+        }
+        let window = w.window_handle();
+        let read_task = cx
+            .background_executor()
+            .spawn(async move { intake::extract_urls_from_paths(&dropped) });
+        cx.spawn(async move |this, cx| {
+            let urls = read_task.await;
+            let _ = window.update(cx, |_, w, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if urls.is_empty() {
+                        this.notify_toast(
+                            w,
+                            cx,
+                            toast::ToastKind::Info,
+                            t::INTAKE_DROP_EMPTY_TITLE,
+                            t::INTAKE_DROP_EMPTY_BODY,
+                        );
+                    } else {
+                        this.open_intake_dialog(intake::IntakeSource::DragDrop, urls, w, cx);
+                    }
+                });
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn notify_toast(
@@ -571,6 +694,12 @@ impl Render for Shell {
             .font(theme::ui_font(cx))
             .text_base()
             .line_height(rems(1.4))
+            .drag_over::<ExternalPaths>(|style, _, _, cx| {
+                style.border_2().border_color(cx.theme().primary)
+            })
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, w, cx| {
+                this.handle_external_drop(paths, w, cx);
+            }))
             .children(kit::ambient_backdrop(cx))
             .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, w, cx| {
                 let hold_ctrl = event.modifiers.control
@@ -589,14 +718,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ResumeVisible, w, cx| this.batch(false, w, cx)))
             .on_action(cx.listener(|this, _: &CopyAddress, w, cx| {
                 if let Some(row) = this.selected(cx) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(row.url().to_owned()));
-                    this.notify_toast(
-                        w,
-                        cx,
-                        toast::ToastKind::Success,
-                        t::TOAST_COPIED_URL_TITLE,
-                        row.name().to_owned(),
-                    );
+                    this.copy_task_url(row.url(), row.name(), w, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenFile, w, cx| {
@@ -640,6 +762,9 @@ impl Render for Shell {
                 if this.ready {
                     this.draft.open(w, cx)
                 }
+            }))
+            .on_action(cx.listener(|this, _: &PasteUrl, w, cx| {
+                this.handle_paste_url(w, cx);
             }))
             .on_action(cx.listener(|this, _: &Find, w, cx| {
                 this.pages.current = 0;

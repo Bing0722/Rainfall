@@ -6,8 +6,8 @@
 //! keyboard focus to the task table.
 
 use super::{
-    ClipboardItem, Details, Glyph, Icon, RouteOverride, Row, Shell, TaskState,
-    command::RowAvailability, copy as t, downloads, kit, list, theme, toast::ToastKind,
+    Details, Glyph, Icon, RouteOverride, Row, Shell, TaskState, command::RowAvailability,
+    copy as t, downloads, kit, list, theme,
 };
 use gpui_kit::{
     Anchor, Animation, AnimationExt as _, App, Context, Focusable as _, FontWeight,
@@ -696,16 +696,7 @@ impl Shell {
                                     .disabled(!avail.copy_url)
                                     .label(t::COPY_URL)
                                     .on_click(cx.listener(move |this, _, w, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            raw_url.clone(),
-                                        ));
-                                        this.notify_toast(
-                                            w,
-                                            cx,
-                                            ToastKind::Success,
-                                            t::TOAST_COPIED_URL_TITLE,
-                                            row_name.clone(),
-                                        );
+                                        this.copy_task_url(&raw_url, &row_name, w, cx);
                                     })),
                             )
                             .child(

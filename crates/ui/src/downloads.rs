@@ -798,14 +798,7 @@ impl Shell {
             RowCommand::Open => open(&row, false, cx),
             RowCommand::Reveal => open(&row, true, cx),
             RowCommand::CopyUrl => {
-                cx.write_to_clipboard(ClipboardItem::new_string(row.url().to_owned()));
-                self.notify_toast(
-                    w,
-                    cx,
-                    toast::ToastKind::Success,
-                    t::TOAST_COPIED_URL_TITLE,
-                    row.name().to_owned(),
-                );
+                self.copy_task_url(row.url(), row.name(), w, cx);
             }
             RowCommand::Details => self.open_details(id, w, cx),
             RowCommand::Remove => self.remove_record(w, cx),

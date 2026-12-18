@@ -80,6 +80,19 @@ impl Draft {
         w.refresh();
     }
 
+    pub(super) fn open_prefilled(
+        &self,
+        url: &str,
+        route: RouteOverride,
+        w: &mut Window,
+        cx: &mut App,
+    ) {
+        self.url.update(cx, |s, cx| s.set_value(url, w, cx));
+        self.route_override.set(route);
+        self.error.set(None);
+        self.open(w, cx);
+    }
+
     pub(super) fn open(&self, w: &mut Window, cx: &mut App) {
         if w.has_active_dialog(cx) {
             return;

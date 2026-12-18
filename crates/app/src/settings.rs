@@ -11,6 +11,10 @@ use tokio::sync::watch;
 pub const RATES: [i64; 6] = [0, 1_000_000, 2_000_000, 5_000_000, 10_000_000, 20_000_000];
 pub const REFRESH_INTERVALS: [u16; 3] = [500, 1000, 2000];
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -32,6 +36,9 @@ pub struct Preferences {
     pub rate: i64,
     pub keep: bool,
     pub automatic: bool,
+    /// 前台自动识别剪贴板中的 HTTP/HTTPS 下载链接并弹出确认框（ADR-032）。
+    #[serde(default = "default_true")]
+    pub clipboard_monitor: bool,
     pub directory: Option<String>,
     /// 代理模式、域名分流与镜像重写策略（ADR-031；严禁内嵌代理密码）。
     pub network: NetworkPolicy,
@@ -55,6 +62,7 @@ impl Default for Preferences {
             rate: 0,
             keep: true,
             automatic: true,
+            clipboard_monitor: true,
             directory: None,
             network: NetworkPolicy::default(),
         }

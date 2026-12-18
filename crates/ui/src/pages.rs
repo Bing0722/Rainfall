@@ -1457,7 +1457,6 @@ impl Shell {
                         })
                         .when(section == 1, |view| {
                             let controls = limits.controls();
-                            let last_ix = controls.len().saturating_sub(1);
                             view.child(
                                 hero::whisper_card(cx)
                                     .max_w(rems(50.))
@@ -1518,9 +1517,9 @@ impl Shell {
                                                     .child(self.controller.downloads()),
                                             ),
                                     )
-                                    .children(controls.into_iter().enumerate().map(
-                                        |(c_ix, (key, label, choices, index))| {
-                                            row(label, c_ix == last_ix).child(
+                                    .children(controls.into_iter().map(
+                                        |(key, label, choices, index)| {
+                                            row(label, false).child(
                                                 TabBar::new(key)
                                                     .segmented()
                                                     .small()
@@ -1545,7 +1544,24 @@ impl Shell {
                                                     )),
                                             )
                                         },
-                                    )),
+                                    ))
+                                    .child(
+                                        row(t::CLIPBOARD_MONITOR, true).child(
+                                            TabBar::new("clipboard-monitor")
+                                                .segmented()
+                                                .small()
+                                                .children(t::AUTO_OPTIONS)
+                                                .selected_index(usize::from(
+                                                    prefs.clipboard_monitor,
+                                                ))
+                                                .on_click(cx.listener(|this, i: &usize, _, cx| {
+                                                    this.controller.configure(|p| {
+                                                        p.clipboard_monitor = *i == 1
+                                                    });
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                    ),
                             )
                         })
                         .when(section == SECTION_NETWORK, |view| {
