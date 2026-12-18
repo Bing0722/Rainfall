@@ -115,12 +115,19 @@ impl Series {
         if self.points.len() < 2 {
             return h_flex()
                 .size_full()
+                .items_center()
                 .justify_center()
-                .text_color(cx.theme().muted_foreground)
-                .when(!mini, |v| v.child(t::SAMPLING))
+                .when(!mini, |v| v.child(kit::ShimmerHint::new(t::SAMPLING)))
                 .into_any_element();
         }
         let color = cx.theme().chart_1;
+        let fill = linear_gradient(
+            180.,
+            linear_color_stop(color.opacity(if mini { 0.30 } else { 0.34 }), 0.0),
+            linear_color_stop(color.opacity(0.02), 1.0),
+        );
+        // 使用 gpui-kit 原生 AreaChart：自然样条曲线 + 自上而下垂直渐变填充 + 虚线参考网格。
+        // 统计页额外叠加均值参考线，帮助一眼对比瞬时波动与时段均速。
         AreaChart::new(self.points.clone())
             .id(if mini {
                 "speed-preview"
@@ -131,20 +138,24 @@ impl Series {
             .x(|(age, _)| t::elapsed(*age))
             .y(|(_, speed)| *speed as f64)
             .name(t::CURRENT_RATE)
-            .linear()
+            .natural()
             .stroke(color)
-            .fill(color.opacity(0.18))
+            .fill(fill)
             .grid(!mini)
             .grid_columns(6)
-            .grid_dashed(false)
+            .grid_dashed(true)
             .x_axis(!mini)
             .x_tick_count(6.min(self.points.len()))
             .y_axis(!mini)
             .y_tick_count(5)
             .y_domain(0., self.peak.max(4) as f64 * 1.15)
             .y_tick_format(|speed| list::rate(speed as i64))
+            .when(!mini && self.average > 0, |chart| {
+                chart.reference_line(self.average as f64)
+            })
             .interactive(!mini)
             .tooltip_value(|(_, speed), _, _| list::rate(*speed).into())
+            .tooltip_value_color(move |_, _, _| color)
             .appear(false)
             .into_any_element()
     }

@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [0.6.53] - 2026-12-18
+
+- feat(ui): 优化 gpui-kit 速率面积曲线为自然样条与垂直渐变填充
+
+变更文件：新增 0、修改 5、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/traffic.rs`
+
 ## [0.6.52] - 2026-12-18
 
 - feat(ui): 移植材质解耦组件库与高可读磨砂 Toast 通知模块
