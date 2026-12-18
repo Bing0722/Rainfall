@@ -557,11 +557,7 @@ impl Shell {
                         .flex_1()
                         .min_w_0()
                         .gap_2()
-                        .child(
-                            Icon::new(Glyph::CloudRain)
-                                .size_5()
-                                .text_color(theme.chart_1),
-                        )
+                        .child(kit::app_mark(22., cx))
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(t::APP))
                         .child(div().size_1p5().flex_none().rounded_full().bg(if active {
                             palette.live_dot

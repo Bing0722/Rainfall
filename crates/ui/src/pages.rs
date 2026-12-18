@@ -2338,7 +2338,33 @@ impl Shell {
                                     .px_4()
                                     .py_3()
                                     .gap_3()
-                                    .child(div().text_color(muted).text_xs().child(t::RELEASE_HINT))
+                                    .child(
+                                        h_flex()
+                                            .gap_3()
+                                            .items_center()
+                                            .child(kit::app_mark(34., cx))
+                                            .child(
+                                                v_flex()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .gap_0p5()
+                                                    .child(
+                                                        div()
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .child(format!(
+                                                                "{} v{}",
+                                                                t::APP,
+                                                                env!("CARGO_PKG_VERSION")
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(muted)
+                                                            .child(t::RELEASE_HINT),
+                                                    ),
+                                            ),
+                                    )
                                     .child(
                                         v_flex()
                                             .gap_1p5()

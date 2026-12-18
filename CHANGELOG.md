@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [0.6.82] - 2026-12-19
+
+- feat(ui): 嵌入 Win11 高分多尺寸程序与任务栏图标并升级应用内品牌标识
+
+变更文件：新增 3、修改 9、删除 0
+
+- 新增 `assets/rainfall.ico`
+- 新增 `assets/rainfall.rc`
+- 新增 `build.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/kit.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/pages.rs`
+- 修改 `crates/ui/src/theme.rs`
+- 修改 `crates/ui/src/update_ui.rs`
+
 ## [0.6.81] - 2026-12-19
 
 - feat(app): 重绘高分超采样现代品牌图标与 Windows 托盘动态进度图标

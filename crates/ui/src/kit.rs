@@ -11,15 +11,15 @@ use crate::{
     theme::{self, Palette, SurfaceTier},
 };
 use gpui_kit::{
-    Anchor, Animation, AnimationExt as _, AnyElement, App, Div, ElementId, FontWeight, Hsla,
-    IntoElement, ParentElement as _, RenderOnce, SharedString, StyleRefinement, Styled as _,
+    Anchor, Animation, AnimationExt as _, AnyElement, App, BoxShadow, Div, ElementId, FontWeight,
+    Hsla, IntoElement, ParentElement as _, RenderOnce, SharedString, StyleRefinement, Styled as _,
     Window,
     assets::IconName as Glyph,
     component::{
         ActiveTheme as _, Icon, Sizable as _, h_flex, hover_card::HoverCard, input::Input,
         shimmer::ShimmerText, switch::Switch, tag::Tag, v_flex,
     },
-    div, linear_color_stop, linear_gradient,
+    div, linear_color_stop, linear_gradient, point,
     prelude::FluentBuilder as _,
     px, rems,
 };
@@ -122,6 +122,47 @@ pub fn styled_switch(id: impl Into<ElementId>, checked: bool, cx: &App) -> Switc
         .small()
         .checked(checked)
         .color(cx.global::<Palette>().switch_checked)
+}
+
+/// 现代高光流体渐变品牌徽标：电光蓝至天青对角渐变超椭圆底座配白色极简标志，用于顶栏、更新卡片与弹窗。
+pub fn app_mark(size_px: f32, cx: &App) -> impl IntoElement {
+    let palette = *cx.global::<Palette>();
+    let radius = px((size_px * 0.27).round());
+    let icon_size = px((size_px * 0.56).round());
+    h_flex()
+        .size(px(size_px))
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(radius)
+        .border_1()
+        .border_color(palette.brand_rim)
+        .bg(linear_gradient(
+            135.,
+            linear_color_stop(palette.brand_end, 0.0),
+            linear_color_stop(palette.brand_start, 1.0),
+        ))
+        .shadow(vec![
+            BoxShadow {
+                color: palette.brand_rim,
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(1.),
+                spread_radius: px(0.),
+                inset: true,
+            },
+            BoxShadow {
+                color: palette.brand_glow,
+                offset: point(px(0.), px(3.)),
+                blur_radius: px(10.),
+                spread_radius: px(-2.),
+                inset: false,
+            },
+        ])
+        .child(
+            Icon::new(Glyph::CloudRain)
+                .with_size(icon_size)
+                .text_color(palette.brand_glyph),
+        )
 }
 
 /// 在亚克力或液态玻璃材质下，于窗口根画布底层铺设满幅斜向光学天光晕染，彻底避免几何圆斑硬边，

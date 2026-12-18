@@ -328,6 +328,7 @@ impl Shell {
                             .bg(theme.secondary.opacity(0.45))
                             .border_1()
                             .border_color(border)
+                            .child(kit::app_mark(28., cx))
                             .child(
                                 v_flex()
                                     .flex_1()

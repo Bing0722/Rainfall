@@ -396,6 +396,12 @@ pub struct Palette {
     pub input_hover_border: Hsla,
     /// 开关激活态底槽色（与白色滑块保持高对比度，防止深色主题下叠成白块）。
     pub switch_checked: Hsla,
+    /// Rainfall 现代品牌标志渐变、外光晕与顶部内高光令牌。
+    pub brand_start: Hsla,
+    pub brand_end: Hsla,
+    pub brand_glow: Hsla,
+    pub brand_rim: Hsla,
+    pub brand_glyph: Hsla,
     /// 卡片与浮层用于计算磨砂/玻璃渐变的基准表面色。
     pub surface_card: Hsla,
     pub surface_elevated: Hsla,
@@ -1225,6 +1231,11 @@ pub fn compile_for_backdrop(seeds: Seeds, backdrop: Backdrop) -> (ThemeColor, Pa
         input_bg,
         input_hover_border: input_hover_rgb.to_hsla(),
         switch_checked,
+        brand_start: Rgb::hex(0x1366d6).to_hsla(),
+        brand_end: Rgb::hex(0x28c7fa).to_hsla(),
+        brand_glow: Rgb::hex(0x28c7fa).with_alpha(if light { 0.24 } else { 0.34 }),
+        brand_rim: Rgb::hex(0xffffff).with_alpha(if light { 0.55 } else { 0.34 }),
+        brand_glyph: Rgb::hex(0xffffff).to_hsla(),
         surface_card: card_rgb.to_hsla(),
         surface_elevated: popover_rgb.to_hsla(),
         surface_control: control_rgb.to_hsla(),
