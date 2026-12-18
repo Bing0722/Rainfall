@@ -5,7 +5,6 @@ pub const SEARCH: &str = "搜索下载任务";
 pub const DOWNLOADS: &str = "下载";
 pub const PAGES: [&str; 3] = [DOWNLOADS, "统计", "设置"];
 pub const APPEARANCE: &str = "外观";
-pub const SCOPE: &str = "更改立即生效并自动保存。";
 pub const THEME: &str = "主题";
 pub const THEMES: [&str; 4] = ["跟随系统", "素瓷浅色", "曜石暗色", "经典岩青"];
 pub const BACKDROP: &str = "窗口材质";

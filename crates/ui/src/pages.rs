@@ -1006,7 +1006,7 @@ impl Shell {
         .detach();
     }
 
-    pub(super) fn settings(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn settings(&self, w: &Window, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let border = theme.border;
         let row_divider = theme.table_row_border;
@@ -1014,10 +1014,25 @@ impl Shell {
         let mono_family = theme.mono_font_family.clone();
         let section = self.pages.section;
         let prefs = self.controller.preferences();
-        let scope = if self.controller.settings_failed() {
-            t::UNSAVED
-        } else {
-            t::SCOPE
+        // 宽屏或全屏（>= 1240px）自动展开双列等宽卡片，避免大窗下固定窄卡产生大片空白。
+        let wide = w.viewport_size().width >= px(1240.);
+        let two_col = |left: AnyElement, right: AnyElement| -> AnyElement {
+            if wide {
+                h_flex()
+                    .w_full()
+                    .items_start()
+                    .gap_4()
+                    .child(div().flex_1().min_w_0().child(left))
+                    .child(div().flex_1().min_w_0().child(right))
+                    .into_any_element()
+            } else {
+                v_flex()
+                    .w_full()
+                    .gap_4()
+                    .child(left)
+                    .child(right)
+                    .into_any_element()
+            }
         };
         let limits = *cx.global::<Limits>();
         let row = move |label: &'static str, last: bool| {
@@ -1026,6 +1041,7 @@ impl Shell {
                 .py_2()
                 .gap_3()
                 .flex_shrink_0()
+                .items_center()
                 .justify_between()
                 .when(!last, |r| r.border_b_1().border_color(row_divider))
                 .child(label)
@@ -1080,6 +1096,8 @@ impl Shell {
                         .map(|(keys, id, icon, label)| {
                             Button::new(id)
                                 .ghost()
+                                .justify_start()
+                                .px_3()
                                 .icon(Icon::new(icon))
                                 .label(label)
                                 .selected(keys == section)
@@ -1096,461 +1114,464 @@ impl Shell {
                         .id("settings-content")
                         .size_full()
                         .overflow_y_scrollbar()
-                        .p_6()
+                        .p_5()
                         .gap_4()
-                        .child(
-                            v_flex()
-                                .max_w(rems(50.))
-                                .gap_1()
-                                .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(
-                                    [
-                                        t::APPEARANCE,
-                                        t::DOWNLOADS,
-                                        t::NETWORK_SETTINGS,
-                                        t::SHORTCUTS,
-                                        t::UPDATES,
-                                    ][section],
-                                ))
-                                .when(section != SECTION_SHORTCUTS, |hdr| {
-                                    hdr.child(div().text_color(muted).text_xs().child(scope))
-                                }),
-                        )
-                        .when(section == 0, |view| {
+                        .when(self.controller.settings_failed(), |view| {
+                            view.child(kit::StatusBanner::new(
+                                kit::Tone::Danger,
+                                Glyph::CircleAlert,
+                                t::UNSAVED,
+                            ))
+                        })
+                        .when(section == SECTION_APPEARANCE, |view| {
                             let code_err_msg = self.customizer.code_error.map(|e| match e {
                                 theme::CodeError::UnsupportedVersion => t::CODE_UNSUPPORTED,
                                 theme::CodeError::InvalidFormat => t::CODE_INVALID,
                             });
-                            view.child(
-                                hero::whisper_card(cx)
-                                    .max_w(rems(50.))
-                                    .px_4()
-                                    .py_1()
-                                    .child(
-                                        row(t::THEME, false).child(
-                                            TabBar::new("theme")
-                                                .segmented()
-                                                .small()
-                                                .children(t::THEMES)
-                                                .selected_index(self.pages.theme)
-                                                .on_click(cx.listener(|this, i: &usize, w, cx| {
-                                                    this.pages.theme = *i;
-                                                    this.controller.configure(|p| {
-                                                        p.theme = *i;
-                                                        p.palette = None;
-                                                    });
-                                                    theme::sync(
-                                                        &this.controller.preferences(),
-                                                        w,
-                                                        cx,
-                                                    );
-                                                    this.customizer.sync_from_active(w, cx);
-                                                    cx.notify();
-                                                })),
-                                        ),
-                                    )
-                                    .child(
-                                        row(t::BACKDROP, false).child(
-                                            TabBar::new("backdrop")
-                                                .segmented()
-                                                .small()
-                                                .children(t::BACKDROPS)
-                                                .selected_index(self.pages.backdrop)
-                                                .on_click(cx.listener(|this, i: &usize, w, cx| {
-                                                    this.pages.backdrop = *i;
-                                                    this.controller.configure(|p| p.backdrop = *i);
-                                                    theme::sync(
-                                                        &this.controller.preferences(),
-                                                        w,
-                                                        cx,
-                                                    );
-                                                    cx.notify();
-                                                })),
-                                        ),
-                                    )
-                                    .child(
-                                        row(t::UI_SCALE, false).child(
-                                            TabBar::new("ui-scale")
-                                                .segmented()
-                                                .small()
-                                                .children(t::SCALE_OPTIONS)
-                                                .selected_index(scale_ix)
-                                                .on_click(cx.listener(|this, i: &usize, w, cx| {
-                                                    let scale = t::SCALE_VALUES[*i];
-                                                    this.controller.configure(|p| p.scale = scale);
-                                                    theme::sync(
-                                                        &this.controller.preferences(),
-                                                        w,
-                                                        cx,
-                                                    );
-                                                    this.resize(w, cx);
-                                                })),
-                                        ),
-                                    )
-                                    .child(
-                                        row(t::BASE_FONT_SIZE, false).child(
-                                            TabBar::new("base-font-size")
-                                                .segmented()
-                                                .small()
-                                                .children(t::FONT_SIZE_OPTIONS)
-                                                .selected_index(font_ix)
-                                                .on_click(cx.listener(|this, i: &usize, w, cx| {
-                                                    let fs = t::FONT_SIZE_VALUES[*i];
-                                                    this.controller.configure(|p| p.font_size = fs);
-                                                    theme::sync(
-                                                        &this.controller.preferences(),
-                                                        w,
-                                                        cx,
-                                                    );
-                                                    this.resize(w, cx);
-                                                })),
-                                        ),
-                                    )
-                                    .child(
-                                        row(t::DENSITY, false).child(
-                                            TabBar::new("density")
-                                                .segmented()
-                                                .small()
-                                                .children(t::DENSITIES)
-                                                .selected_index(self.pages.density)
-                                                .on_click(cx.listener(|this, i: &usize, _, cx| {
-                                                    this.pages.density = *i;
-                                                    this.controller.configure(|p| p.density = *i);
-                                                    cx.notify();
-                                                })),
-                                        ),
-                                    )
-                                    .child(
-                                        row(t::OVERVIEW, false).child(
-                                            TabBar::new("overview")
-                                                .segmented()
-                                                .small()
-                                                .children(t::MODES)
-                                                .selected_index(self.pages.overview)
-                                                .on_click(cx.listener(|this, i: &usize, _, cx| {
-                                                    this.pages.overview = *i;
-                                                    this.controller.configure(|p| p.overview = *i);
-                                                    cx.notify();
-                                                })),
-                                        ),
-                                    )
-                                    .child(
-                                        row(t::REFRESH_RATE_LABEL, false).child(
-                                            TabBar::new("refresh-rate")
-                                                .segmented()
-                                                .small()
-                                                .children(t::REFRESH_OPTIONS)
-                                                .selected_index(refresh_ix)
-                                                .on_click(cx.listener(|this, i: &usize, _, cx| {
-                                                    let ms = REFRESH_INTERVALS[*i];
-                                                    this.controller
-                                                        .configure(|p| p.refresh_ms = ms);
-                                                    cx.notify();
-                                                })),
-                                        ),
-                                    )
-                                    .child(
-                                        row(t::TOAST_PLACEMENT, true).child(
-                                            h_flex()
-                                                .gap_2()
-                                                .child(
-                                                    TabBar::new("toast-placement")
-                                                        .segmented()
-                                                        .small()
-                                                        .children(t::TOAST_PLACEMENTS)
-                                                        .selected_index(self.pages.toast_placement)
-                                                        .on_click(cx.listener(
-                                                            |this, i: &usize, w, cx| {
-                                                                this.pages.toast_placement = *i;
-                                                                this.controller.configure(|p| {
-                                                                    p.toast_placement = *i
-                                                                });
-                                                                theme::sync(
-                                                                    &this.controller.preferences(),
-                                                                    w,
-                                                                    cx,
-                                                                );
-                                                                cx.notify();
-                                                            },
-                                                        )),
-                                                )
-                                                .child(
-                                                    Button::new("test-toast")
-                                                        .outline()
-                                                        .small()
-                                                        .label(t::TEST_TOAST)
-                                                        .on_click(cx.listener(|this, _, w, cx| {
-                                                            this.notify_toast(
-                                                                w,
-                                                                cx,
-                                                                toast::ToastKind::Info,
-                                                                t::TEST_TOAST_TITLE,
-                                                                t::TEST_TOAST_BODY,
-                                                            );
-                                                        })),
-                                                ),
-                                        ),
+                            let basic_card = hero::whisper_card(cx)
+                                .w_full()
+                                .px_4()
+                                .py_1()
+                                .child(
+                                    row(t::THEME, false).child(
+                                        TabBar::new("theme")
+                                            .segmented()
+                                            .small()
+                                            .children(t::THEMES)
+                                            .selected_index(self.pages.theme)
+                                            .on_click(cx.listener(|this, i: &usize, w, cx| {
+                                                this.pages.theme = *i;
+                                                this.controller.configure(|p| {
+                                                    p.theme = *i;
+                                                    p.palette = None;
+                                                });
+                                                theme::sync(&this.controller.preferences(), w, cx);
+                                                this.customizer.sync_from_active(w, cx);
+                                                cx.notify();
+                                            })),
                                     ),
-                            )
-                            .child(
-                                // 5-Seed Palette Customizer & RF1 Share Code Card
-                                hero::whisper_card(cx)
-                                    .max_w(rems(50.))
-                                    .px_4()
-                                    .py_3()
-                                    .gap_3()
-                                    .child(
+                                )
+                                .child(
+                                    row(t::BACKDROP, false).child(
+                                        TabBar::new("backdrop")
+                                            .segmented()
+                                            .small()
+                                            .children(t::BACKDROPS)
+                                            .selected_index(self.pages.backdrop)
+                                            .on_click(cx.listener(|this, i: &usize, w, cx| {
+                                                this.pages.backdrop = *i;
+                                                this.controller.configure(|p| p.backdrop = *i);
+                                                theme::sync(&this.controller.preferences(), w, cx);
+                                                cx.notify();
+                                            })),
+                                    ),
+                                )
+                                .child(
+                                    row(t::UI_SCALE, false).child(
+                                        TabBar::new("ui-scale")
+                                            .segmented()
+                                            .small()
+                                            .children(t::SCALE_OPTIONS)
+                                            .selected_index(scale_ix)
+                                            .on_click(cx.listener(|this, i: &usize, w, cx| {
+                                                let scale = t::SCALE_VALUES[*i];
+                                                this.controller.configure(|p| p.scale = scale);
+                                                theme::sync(&this.controller.preferences(), w, cx);
+                                                this.resize(w, cx);
+                                            })),
+                                    ),
+                                )
+                                .child(
+                                    row(t::BASE_FONT_SIZE, false).child(
+                                        TabBar::new("base-font-size")
+                                            .segmented()
+                                            .small()
+                                            .children(t::FONT_SIZE_OPTIONS)
+                                            .selected_index(font_ix)
+                                            .on_click(cx.listener(|this, i: &usize, w, cx| {
+                                                let fs = t::FONT_SIZE_VALUES[*i];
+                                                this.controller.configure(|p| p.font_size = fs);
+                                                theme::sync(&this.controller.preferences(), w, cx);
+                                                this.resize(w, cx);
+                                            })),
+                                    ),
+                                )
+                                .child(
+                                    row(t::DENSITY, false).child(
+                                        TabBar::new("density")
+                                            .segmented()
+                                            .small()
+                                            .children(t::DENSITIES)
+                                            .selected_index(self.pages.density)
+                                            .on_click(cx.listener(|this, i: &usize, _, cx| {
+                                                this.pages.density = *i;
+                                                this.controller.configure(|p| p.density = *i);
+                                                cx.notify();
+                                            })),
+                                    ),
+                                )
+                                .child(
+                                    row(t::OVERVIEW, false).child(
+                                        TabBar::new("overview")
+                                            .segmented()
+                                            .small()
+                                            .children(t::MODES)
+                                            .selected_index(self.pages.overview)
+                                            .on_click(cx.listener(|this, i: &usize, _, cx| {
+                                                this.pages.overview = *i;
+                                                this.controller.configure(|p| p.overview = *i);
+                                                cx.notify();
+                                            })),
+                                    ),
+                                )
+                                .child(
+                                    row(t::REFRESH_RATE_LABEL, false).child(
+                                        TabBar::new("refresh-rate")
+                                            .segmented()
+                                            .small()
+                                            .children(t::REFRESH_OPTIONS)
+                                            .selected_index(refresh_ix)
+                                            .on_click(cx.listener(|this, i: &usize, _, cx| {
+                                                let ms = REFRESH_INTERVALS[*i];
+                                                this.controller.configure(|p| p.refresh_ms = ms);
+                                                cx.notify();
+                                            })),
+                                    ),
+                                )
+                                .child(
+                                    row(t::TOAST_PLACEMENT, true).child(
                                         h_flex()
-                                            .justify_between()
                                             .gap_2()
                                             .child(
-                                                v_flex()
-                                                    .gap_0p5()
-                                                    .child(
-                                                        div()
-                                                            .font_weight(FontWeight::SEMIBOLD)
-                                                            .child(t::PALETTE_CARD_TITLE),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(muted)
-                                                            .child(t::PALETTE_CARD_HINT),
-                                                    ),
-                                            )
-                                            .child(
-                                                Button::new("reset-all-seeds")
-                                                    .outline()
-                                                    .xsmall()
-                                                    .disabled(!has_custom_palette)
-                                                    .label(t::RESET_PALETTE)
-                                                    .on_click(cx.listener(|this, _, w, cx| {
-                                                        this.reset_custom_palette(w, cx);
-                                                    })),
-                                            ),
-                                    )
-                                    .child(v_flex().children(
-                                        t::SEED_LABELS.into_iter().enumerate().map(
-                                            |(ix, label)| {
-                                                let hex = active_seeds[ix].to_hash_hex();
-                                                let picker = &self.customizer.pickers[ix];
-                                                let mf = mono_family.clone();
-                                                row(label, ix == 4).child(
-                                                    h_flex()
-                                                        .gap_2()
-                                                        .child(
-                                                            div()
-                                                                .font_family(mf)
-                                                                .text_xs()
-                                                                .text_color(muted)
-                                                                .child(hex),
-                                                        )
-                                                        .child(
-                                                            ColorPicker::new(picker)
-                                                                .small()
-                                                                .accessibility_label(label),
-                                                        )
-                                                        .child(
-                                                            Button::new(("reset-seed", ix as u64))
-                                                                .ghost()
-                                                                .xsmall()
-                                                                .label(t::RESET_SEED)
-                                                                .on_click(cx.listener(
-                                                                    move |this, _, w, cx| {
-                                                                        this.reset_single_seed(
-                                                                            ix, w, cx,
-                                                                        );
-                                                                    },
-                                                                )),
-                                                        ),
-                                                )
-                                            },
-                                        ),
-                                    ))
-                                    .child(
-                                        v_flex()
-                                            .gap_2()
-                                            .pt_2()
-                                            .border_t_1()
-                                            .border_color(row_divider)
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(muted)
-                                                    .child(t::SHARE_CODE_LABEL),
-                                            )
-                                            .child(
-                                                h_flex()
-                                                    .gap_2()
-                                                    .child(
-                                                        div()
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .font_family(mono_family.clone())
-                                                            .child(kit::styled_input(
-                                                                Input::new(
-                                                                    &self.customizer.code_input,
-                                                                )
-                                                                .small(),
-                                                                cx,
-                                                            )),
-                                                    )
-                                                    .child(
-                                                        Button::new("apply-share-code")
-                                                            .outline()
-                                                            .small()
-                                                            .label(t::APPLY_CODE)
-                                                            .on_click(cx.listener(
-                                                                |this, _, w, cx| {
-                                                                    this.import_share_code(w, cx);
-                                                                },
-                                                            )),
-                                                    )
-                                                    .child(
-                                                        Button::new("copy-share-code")
-                                                            .ghost()
-                                                            .small()
-                                                            .label(t::COPY_CODE)
-                                                            .on_click(cx.listener(
-                                                                |this, _, w, cx| {
-                                                                    let code = cx
-                                                                        .global::<theme::Palette>()
-                                                                        .seeds
-                                                                        .encode_code();
-                                                                    cx.write_to_clipboard(
-                                                                        ClipboardItem::new_string(
-                                                                            code.clone(),
-                                                                        ),
-                                                                    );
-                                                                    this.notify_toast(
-                                                                        w,
-                                                                        cx,
-                                                                        toast::ToastKind::Success,
-                                                                        t::TOAST_COPIED_CODE_TITLE,
-                                                                        code,
-                                                                    );
-                                                                },
-                                                            )),
-                                                    ),
-                                            )
-                                            .when_some(code_err_msg, |v, msg| {
-                                                v.child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(theme.danger)
-                                                        .child(msg),
-                                                )
-                                            }),
-                                    ),
-                            )
-                        })
-                        .when(section == 1, |view| {
-                            let controls = limits.controls();
-                            view.child(
-                                hero::whisper_card(cx)
-                                    .max_w(rems(50.))
-                                    .px_4()
-                                    .py_2()
-                                    .child(
-                                        v_flex()
-                                            .py_2()
-                                            .gap_1p5()
-                                            .border_b_1()
-                                            .border_color(row_divider)
-                                            .child(
-                                                h_flex()
-                                                    .justify_between()
-                                                    .child(t::DEFAULT_LOCATION)
-                                                    .child(
-                                                        h_flex()
-                                                            .gap_2()
-                                                            .child(
-                                                                Button::new("reset-directory")
-                                                                    .ghost()
-                                                                    .small()
-                                                                    .label(t::SYSTEM_DIR)
-                                                                    .disabled(
-                                                                        prefs.directory.is_none(),
-                                                                    )
-                                                                    .on_click(cx.listener(
-                                                                        |this, _, _, cx| {
-                                                                            this.controller
-                                                                                .configure(|p| {
-                                                                                    p.directory =
-                                                                                        None
-                                                                                });
-                                                                            cx.notify()
-                                                                        },
-                                                                    )),
-                                                            )
-                                                            .child(
-                                                                Button::new("choose-directory")
-                                                                    .outline()
-                                                                    .small()
-                                                                    .label(t::BROWSE)
-                                                                    .on_click(cx.listener(
-                                                                        |this, _, w, cx| {
-                                                                            this.choose_directory(
-                                                                                w, cx,
-                                                                            )
-                                                                        },
-                                                                    )),
-                                                            ),
-                                                    ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .font_family(mono_family.clone())
-                                                    .text_xs()
-                                                    .text_color(muted)
-                                                    .child(self.controller.downloads()),
-                                            ),
-                                    )
-                                    .children(controls.into_iter().map(
-                                        |(key, label, choices, index)| {
-                                            row(label, false).child(
-                                                TabBar::new(key)
+                                                TabBar::new("toast-placement")
                                                     .segmented()
                                                     .small()
-                                                    .children(choices.iter().copied())
-                                                    .selected_index(index)
+                                                    .children(t::TOAST_PLACEMENTS)
+                                                    .selected_index(self.pages.toast_placement)
                                                     .on_click(cx.listener(
-                                                        move |this, i: &usize, _, cx| {
-                                                            let mut updated =
-                                                                *cx.global::<Limits>();
-                                                            let result = updated.change(
-                                                                key,
-                                                                *i,
-                                                                &this.controller,
+                                                        |this, i: &usize, w, cx| {
+                                                            this.pages.toast_placement = *i;
+                                                            this.controller.configure(|p| {
+                                                                p.toast_placement = *i
+                                                            });
+                                                            theme::sync(
+                                                                &this.controller.preferences(),
+                                                                w,
                                                                 cx,
                                                             );
-                                                            if result.is_ok() {
-                                                                cx.set_global(updated)
-                                                            }
-                                                            this.fault = result.err();
                                                             cx.notify();
                                                         },
                                                     )),
                                             )
-                                        },
-                                    ))
-                                    .child(
-                                        row(t::CLIPBOARD_MONITOR, true).child(
-                                            TabBar::new("clipboard-monitor")
-                                                .segmented()
-                                                .small()
-                                                .children(t::AUTO_OPTIONS)
-                                                .selected_index(usize::from(
-                                                    prefs.clipboard_monitor,
-                                                ))
-                                                .on_click(cx.listener(|this, i: &usize, _, cx| {
-                                                    this.controller.configure(|p| {
-                                                        p.clipboard_monitor = *i == 1
-                                                    });
-                                                    cx.notify();
+                                            .child(
+                                                Button::new("test-toast")
+                                                    .outline()
+                                                    .small()
+                                                    .h_7()
+                                                    .px_3()
+                                                    .label(t::TEST_TOAST)
+                                                    .on_click(cx.listener(|this, _, w, cx| {
+                                                        this.notify_toast(
+                                                            w,
+                                                            cx,
+                                                            toast::ToastKind::Info,
+                                                            t::TEST_TOAST_TITLE,
+                                                            t::TEST_TOAST_BODY,
+                                                        );
+                                                    })),
+                                            ),
+                                    ),
+                                );
+                            // 五种子派生色板与 RF1 分享码卡片
+                            let palette_card = hero::whisper_card(cx)
+                                .w_full()
+                                .px_4()
+                                .py_3()
+                                .gap_3()
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            v_flex()
+                                                .gap_0p5()
+                                                .child(
+                                                    div()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .child(t::PALETTE_CARD_TITLE),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(muted)
+                                                        .child(t::PALETTE_CARD_HINT),
+                                                ),
+                                        )
+                                        .child(
+                                            Button::new("reset-all-seeds")
+                                                .outline()
+                                                .xsmall()
+                                                .disabled(!has_custom_palette)
+                                                .label(t::RESET_PALETTE)
+                                                .on_click(cx.listener(|this, _, w, cx| {
+                                                    this.reset_custom_palette(w, cx);
                                                 })),
                                         ),
+                                )
+                                .child(v_flex().children(
+                                    t::SEED_LABELS.into_iter().enumerate().map(|(ix, label)| {
+                                        let hex = active_seeds[ix].to_hash_hex();
+                                        let picker = &self.customizer.pickers[ix];
+                                        let mf = mono_family.clone();
+                                        row(label, ix == 4).child(
+                                            h_flex()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .font_family(mf)
+                                                        .text_xs()
+                                                        .text_color(muted)
+                                                        .child(hex),
+                                                )
+                                                .child(
+                                                    ColorPicker::new(picker)
+                                                        .small()
+                                                        .accessibility_label(label),
+                                                )
+                                                .child(
+                                                    Button::new(("reset-seed", ix as u64))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label(t::RESET_SEED)
+                                                        .on_click(cx.listener(
+                                                            move |this, _, w, cx| {
+                                                                this.reset_single_seed(ix, w, cx);
+                                                            },
+                                                        )),
+                                                ),
+                                        )
+                                    }),
+                                ))
+                                .child(
+                                    v_flex()
+                                        .gap_2()
+                                        .pt_2()
+                                        .border_t_1()
+                                        .border_color(row_divider)
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(t::SHARE_CODE_LABEL),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .font_family(mono_family.clone())
+                                                        .child(kit::styled_input(
+                                                            Input::new(&self.customizer.code_input)
+                                                                .small()
+                                                                .h_7(),
+                                                            cx,
+                                                        )),
+                                                )
+                                                .child(
+                                                    Button::new("apply-share-code")
+                                                        .outline()
+                                                        .small()
+                                                        .h_7()
+                                                        .px_3()
+                                                        .label(t::APPLY_CODE)
+                                                        .on_click(cx.listener(|this, _, w, cx| {
+                                                            this.import_share_code(w, cx);
+                                                        })),
+                                                )
+                                                .child(
+                                                    Button::new("copy-share-code")
+                                                        .ghost()
+                                                        .small()
+                                                        .h_7()
+                                                        .px_3()
+                                                        .label(t::COPY_CODE)
+                                                        .on_click(cx.listener(|this, _, w, cx| {
+                                                            let code = cx
+                                                                .global::<theme::Palette>()
+                                                                .seeds
+                                                                .encode_code();
+                                                            cx.write_to_clipboard(
+                                                                ClipboardItem::new_string(
+                                                                    code.clone(),
+                                                                ),
+                                                            );
+                                                            this.notify_toast(
+                                                                w,
+                                                                cx,
+                                                                toast::ToastKind::Success,
+                                                                t::TOAST_COPIED_CODE_TITLE,
+                                                                code,
+                                                            );
+                                                        })),
+                                                ),
+                                        )
+                                        .when_some(code_err_msg, |v, msg| {
+                                            v.child(
+                                                div().text_xs().text_color(theme.danger).child(msg),
+                                            )
+                                        }),
+                                );
+                            view.child(two_col(
+                                basic_card.into_any_element(),
+                                palette_card.into_any_element(),
+                            ))
+                        })
+                        .when(section == SECTION_DOWNLOADS, |view| {
+                            let all_controls = limits.controls();
+                            let (transfer_controls, close_controls): (Vec<_>, Vec<_>) =
+                                all_controls
+                                    .into_iter()
+                                    .partition(|(key, _, _, _)| *key != "close");
+                            let transfer_last = transfer_controls.len().saturating_sub(1);
+
+                            let transfer_card = hero::whisper_card(cx)
+                                .w_full()
+                                .px_4()
+                                .py_1()
+                                .children(transfer_controls.into_iter().enumerate().map(
+                                    |(c_ix, (key, label, choices, index))| {
+                                        row(label, c_ix == transfer_last).child(
+                                            TabBar::new(key)
+                                                .segmented()
+                                                .small()
+                                                .children(choices.iter().copied())
+                                                .selected_index(index)
+                                                .on_click(cx.listener(
+                                                    move |this, i: &usize, _, cx| {
+                                                        let mut updated = *cx.global::<Limits>();
+                                                        let result = updated.change(
+                                                            key,
+                                                            *i,
+                                                            &this.controller,
+                                                            cx,
+                                                        );
+                                                        if result.is_ok() {
+                                                            cx.set_global(updated)
+                                                        }
+                                                        this.fault = result.err();
+                                                        cx.notify();
+                                                    },
+                                                )),
+                                        )
+                                    },
+                                ));
+
+                            let behavior_card = hero::whisper_card(cx)
+                                .w_full()
+                                .px_4()
+                                .py_2()
+                                .child(
+                                    v_flex()
+                                        .py_2()
+                                        .gap_1p5()
+                                        .border_b_1()
+                                        .border_color(row_divider)
+                                        .child(
+                                            h_flex()
+                                                .justify_between()
+                                                .items_center()
+                                                .child(t::DEFAULT_LOCATION)
+                                                .child(
+                                                    h_flex()
+                                                        .gap_2()
+                                                        .child(
+                                                            Button::new("reset-directory")
+                                                                .ghost()
+                                                                .small()
+                                                                .h_7()
+                                                                .px_2p5()
+                                                                .label(t::SYSTEM_DIR)
+                                                                .disabled(prefs.directory.is_none())
+                                                                .on_click(cx.listener(
+                                                                    |this, _, _, cx| {
+                                                                        this.controller.configure(
+                                                                            |p| p.directory = None,
+                                                                        );
+                                                                        cx.notify()
+                                                                    },
+                                                                )),
+                                                        )
+                                                        .child(
+                                                            Button::new("choose-directory")
+                                                                .outline()
+                                                                .small()
+                                                                .h_7()
+                                                                .px_3()
+                                                                .label(t::BROWSE)
+                                                                .on_click(cx.listener(
+                                                                    |this, _, w, cx| {
+                                                                        this.choose_directory(w, cx)
+                                                                    },
+                                                                )),
+                                                        ),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .font_family(mono_family.clone())
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(self.controller.downloads()),
+                                        ),
+                                )
+                                .children(close_controls.into_iter().map(
+                                    |(key, label, choices, index)| {
+                                        row(label, false).child(
+                                            TabBar::new(key)
+                                                .segmented()
+                                                .small()
+                                                .children(choices.iter().copied())
+                                                .selected_index(index)
+                                                .on_click(cx.listener(
+                                                    move |this, i: &usize, _, cx| {
+                                                        let mut updated = *cx.global::<Limits>();
+                                                        let result = updated.change(
+                                                            key,
+                                                            *i,
+                                                            &this.controller,
+                                                            cx,
+                                                        );
+                                                        if result.is_ok() {
+                                                            cx.set_global(updated)
+                                                        }
+                                                        this.fault = result.err();
+                                                        cx.notify();
+                                                    },
+                                                )),
+                                        )
+                                    },
+                                ))
+                                .child(
+                                    row(t::CLIPBOARD_MONITOR, true).child(
+                                        TabBar::new("clipboard-monitor")
+                                            .segmented()
+                                            .small()
+                                            .children(t::AUTO_OPTIONS)
+                                            .selected_index(usize::from(prefs.clipboard_monitor))
+                                            .on_click(cx.listener(|this, i: &usize, _, cx| {
+                                                this.controller
+                                                    .configure(|p| p.clipboard_monitor = *i == 1);
+                                                cx.notify();
+                                            })),
                                     ),
-                            )
+                                );
+
+                            view.child(two_col(
+                                transfer_card.into_any_element(),
+                                behavior_card.into_any_element(),
+                            ))
                         })
                         .when(section == SECTION_NETWORK, |view| {
                             let net = &prefs.network;
@@ -1599,137 +1620,85 @@ impl Shell {
                                         )
                                 };
 
-                            view.when_some(self.network.error, |v, msg| {
-                                v.child(div().max_w(rems(50.)).child(kit::StatusBanner::new(
-                                    kit::Tone::Danger,
-                                    Glyph::CircleAlert,
-                                    msg,
-                                )))
-                            })
-                            .child(
-                                // 卡片 1：代理出口、默认分流方向与域名规则组
-                                hero::whisper_card(cx)
-                                    .max_w(rems(50.))
-                                    .px_4()
-                                    .py_3()
-                                    .gap_2()
-                                    .child(
-                                        v_flex()
-                                            .gap_0p5()
-                                            .pb_1()
-                                            .child(
-                                                div()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .child(t::NET_PROXY_CARD_TITLE),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(muted)
-                                                    .child(t::NET_PROXY_CARD_HINT),
-                                            ),
-                                    )
-                                    .child(
-                                        row(t::NET_PROXY_MODE, false).child(
-                                            TabBar::new("net-proxy-mode")
-                                                .segmented()
-                                                .small()
-                                                .children(t::NET_PROXY_MODES)
-                                                .selected_index(
-                                                    self.network.proxy_mode_draft.index(),
-                                                )
-                                                .on_click(cx.listener(
-                                                    |this, ix: &usize, w, cx| {
-                                                        this.select_proxy_mode(
-                                                            ProxyMode::from_index(*ix),
-                                                            w,
-                                                            cx,
-                                                        );
-                                                    },
-                                                )),
-                                        ),
-                                    )
-                                    .when(show_proxy_input, |card| {
-                                        card.child(
-                                            v_flex()
-                                                .py_2()
-                                                .gap_1p5()
-                                                .border_b_1()
-                                                .border_color(row_divider)
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(theme.secondary_foreground)
-                                                        .child(t::NET_PROXY_URL),
-                                                )
-                                                .child(
-                                                    h_flex()
-                                                        .gap_2()
-                                                        .child(
-                                                            div()
-                                                                .flex_1()
-                                                                .min_w_0()
-                                                                .font_family(mono_family.clone())
-                                                                .child(kit::styled_input(
-                                                                    Input::new(
-                                                                        &self.network.proxy_input,
-                                                                    )
-                                                                    .small(),
-                                                                    cx,
-                                                                )),
-                                                        )
-                                                        .child(
-                                                            Button::new("net-apply-proxy")
-                                                                .outline()
-                                                                .small()
-                                                                .label(t::NET_APPLY)
-                                                                .on_click(cx.listener(
-                                                                    |this, _, w, cx| {
-                                                                        this.apply_manual_proxy(
-                                                                            w, cx,
-                                                                        );
-                                                                    },
-                                                                )),
-                                                        ),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(muted)
-                                                        .child(t::NET_PROXY_URL_HINT),
-                                                ),
+                            // 卡片 1：代理出口、默认分流方向与域名规则组
+                            let proxy_card = hero::whisper_card(cx)
+                                .w_full()
+                                .px_4()
+                                .py_3()
+                                .gap_2()
+                                .child(
+                                    v_flex()
+                                        .gap_0p5()
+                                        .pb_1()
+                                        .child(
+                                            div()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .child(t::NET_PROXY_CARD_TITLE),
                                         )
-                                    })
-                                    .child(
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(t::NET_PROXY_CARD_HINT),
+                                        ),
+                                )
+                                .child(
+                                    row(t::NET_PROXY_MODE, false).child(
+                                        TabBar::new("net-proxy-mode")
+                                            .segmented()
+                                            .small()
+                                            .children(t::NET_PROXY_MODES)
+                                            .selected_index(self.network.proxy_mode_draft.index())
+                                            .on_click(cx.listener(|this, ix: &usize, w, cx| {
+                                                this.select_proxy_mode(
+                                                    ProxyMode::from_index(*ix),
+                                                    w,
+                                                    cx,
+                                                );
+                                            })),
+                                    ),
+                                )
+                                .when(show_proxy_input, |card| {
+                                    card.child(
                                         v_flex()
                                             .py_2()
                                             .gap_1p5()
                                             .border_b_1()
                                             .border_color(row_divider)
                                             .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(theme.secondary_foreground)
+                                                    .child(t::NET_PROXY_URL),
+                                            )
+                                            .child(
                                                 h_flex()
-                                                    .justify_between()
-                                                    .items_center()
-                                                    .gap_3()
-                                                    .child(t::NET_SPLIT_MODE)
+                                                    .gap_2()
                                                     .child(
-                                                        TabBar::new("net-split-mode")
-                                                            .segmented()
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .font_family(mono_family.clone())
+                                                            .child(kit::styled_input(
+                                                                Input::new(
+                                                                    &self.network.proxy_input,
+                                                                )
+                                                                .small()
+                                                                .h_7(),
+                                                                cx,
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        Button::new("net-apply-proxy")
+                                                            .outline()
                                                             .small()
-                                                            .children(t::NET_SPLIT_MODES)
-                                                            .selected_index(net.split_mode.index())
+                                                            .h_7()
+                                                            .px_3()
+                                                            .label(t::NET_APPLY)
                                                             .on_click(cx.listener(
-                                                                |this, ix: &usize, w, cx| {
-                                                                    let mut next = this
-                                                                        .controller
-                                                                        .preferences()
-                                                                        .network;
-                                                                    next.split_mode =
-                                                                        SplitMode::from_index(*ix);
-                                                                    this.commit_network_policy(
-                                                                        next, false, w, cx,
-                                                                    );
+                                                                |this, _, w, cx| {
+                                                                    this.apply_manual_proxy(w, cx);
                                                                 },
                                                             )),
                                                     ),
@@ -1738,450 +1707,513 @@ impl Shell {
                                                 div()
                                                     .text_xs()
                                                     .text_color(muted)
-                                                    .child(t::NET_SPLIT_HINT),
+                                                    .child(t::NET_PROXY_URL_HINT),
                                             ),
                                     )
-                                    .child(switch_row(
-                                        "net-builtin-direct",
-                                        t::NET_BUILTIN_DIRECT_TITLE,
-                                        t::NET_BUILTIN_DIRECT_DESC,
-                                        net.builtin_direct_mirrors,
-                                        false,
-                                        Box::new(cx.listener(|this, checked: &bool, w, cx| {
-                                            let mut next = this.controller.preferences().network;
-                                            next.builtin_direct_mirrors = *checked;
-                                            this.commit_network_policy(next, false, w, cx);
-                                        })),
-                                    ))
-                                    .child(switch_row(
-                                        "net-builtin-hf",
-                                        t::NET_BUILTIN_HF_TITLE,
-                                        t::NET_BUILTIN_HF_DESC,
-                                        net.builtin_proxy_huggingface,
-                                        false,
-                                        Box::new(cx.listener(|this, checked: &bool, w, cx| {
-                                            let mut next = this.controller.preferences().network;
-                                            next.builtin_proxy_huggingface = *checked;
-                                            this.commit_network_policy(next, false, w, cx);
-                                        })),
-                                    ))
-                                    .child(switch_row(
-                                        "net-builtin-gh",
-                                        t::NET_BUILTIN_GH_TITLE,
-                                        t::NET_BUILTIN_GH_DESC,
-                                        net.builtin_proxy_github,
-                                        false,
-                                        Box::new(cx.listener(|this, checked: &bool, w, cx| {
-                                            let mut next = this.controller.preferences().network;
-                                            next.builtin_proxy_github = *checked;
-                                            this.commit_network_policy(next, false, w, cx);
-                                        })),
-                                    ))
-                                    .child(
-                                        v_flex()
-                                            .pt_2()
-                                            .gap_2p5()
-                                            .child(
-                                                v_flex()
-                                                    .gap_1()
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(theme.secondary_foreground)
-                                                            .child(t::NET_CUSTOM_DIRECT),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .font_family(mono_family.clone())
-                                                            .child(kit::styled_input(
-                                                                Input::new(
-                                                                    &self
-                                                                        .network
-                                                                        .direct_rules_input,
-                                                                )
-                                                                .small(),
-                                                                cx,
-                                                            )),
-                                                    ),
-                                            )
-                                            .child(
-                                                v_flex()
-                                                    .gap_1()
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(theme.secondary_foreground)
-                                                            .child(t::NET_CUSTOM_PROXY),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .font_family(mono_family.clone())
-                                                            .child(kit::styled_input(
-                                                                Input::new(
-                                                                    &self.network.proxy_rules_input,
-                                                                )
-                                                                .small(),
-                                                                cx,
-                                                            )),
-                                                    ),
-                                            )
-                                            .child(
-                                                h_flex().justify_end().child(
-                                                    Button::new("net-save-rules")
-                                                        .outline()
+                                })
+                                .child(
+                                    v_flex()
+                                        .py_2()
+                                        .gap_1p5()
+                                        .border_b_1()
+                                        .border_color(row_divider)
+                                        .child(
+                                            h_flex()
+                                                .justify_between()
+                                                .items_center()
+                                                .gap_3()
+                                                .child(t::NET_SPLIT_MODE)
+                                                .child(
+                                                    TabBar::new("net-split-mode")
+                                                        .segmented()
                                                         .small()
-                                                        .label(t::NET_SAVE_RULES)
-                                                        .on_click(cx.listener(|this, _, w, cx| {
-                                                            this.save_custom_rules(w, cx);
-                                                        })),
+                                                        .children(t::NET_SPLIT_MODES)
+                                                        .selected_index(net.split_mode.index())
+                                                        .on_click(cx.listener(
+                                                            |this, ix: &usize, w, cx| {
+                                                                let mut next = this
+                                                                    .controller
+                                                                    .preferences()
+                                                                    .network;
+                                                                next.split_mode =
+                                                                    SplitMode::from_index(*ix);
+                                                                this.commit_network_policy(
+                                                                    next, false, w, cx,
+                                                                );
+                                                            },
+                                                        )),
                                                 ),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                // 卡片 2：镜像站加速与 0 字节回退
-                                hero::whisper_card(cx)
-                                    .max_w(rems(50.))
-                                    .px_4()
-                                    .py_3()
-                                    .gap_3()
-                                    .child(
-                                        v_flex()
-                                            .gap_0p5()
-                                            .child(
-                                                div()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .child(t::NET_MIRROR_CARD_TITLE),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(muted)
-                                                    .child(t::NET_MIRROR_CARD_HINT),
-                                            ),
-                                    )
-                                    .child(
-                                        v_flex()
-                                            .gap_2()
-                                            .pb_3()
-                                            .border_b_1()
-                                            .border_color(row_divider)
-                                            .child(
-                                                h_flex()
-                                                    .justify_between()
-                                                    .items_center()
-                                                    .gap_3()
-                                                    .child(
-                                                        v_flex()
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .gap_0p5()
-                                                            .child(
-                                                                div()
-                                                                    .text_sm()
-                                                                    .font_weight(FontWeight::MEDIUM)
-                                                                    .child(t::NET_MIRROR_HF_NAME),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(t::NET_SPLIT_HINT),
+                                        ),
+                                )
+                                .child(switch_row(
+                                    "net-builtin-direct",
+                                    t::NET_BUILTIN_DIRECT_TITLE,
+                                    t::NET_BUILTIN_DIRECT_DESC,
+                                    net.builtin_direct_mirrors,
+                                    false,
+                                    Box::new(cx.listener(|this, checked: &bool, w, cx| {
+                                        let mut next = this.controller.preferences().network;
+                                        next.builtin_direct_mirrors = *checked;
+                                        this.commit_network_policy(next, false, w, cx);
+                                    })),
+                                ))
+                                .child(switch_row(
+                                    "net-builtin-hf",
+                                    t::NET_BUILTIN_HF_TITLE,
+                                    t::NET_BUILTIN_HF_DESC,
+                                    net.builtin_proxy_huggingface,
+                                    false,
+                                    Box::new(cx.listener(|this, checked: &bool, w, cx| {
+                                        let mut next = this.controller.preferences().network;
+                                        next.builtin_proxy_huggingface = *checked;
+                                        this.commit_network_policy(next, false, w, cx);
+                                    })),
+                                ))
+                                .child(switch_row(
+                                    "net-builtin-gh",
+                                    t::NET_BUILTIN_GH_TITLE,
+                                    t::NET_BUILTIN_GH_DESC,
+                                    net.builtin_proxy_github,
+                                    false,
+                                    Box::new(cx.listener(|this, checked: &bool, w, cx| {
+                                        let mut next = this.controller.preferences().network;
+                                        next.builtin_proxy_github = *checked;
+                                        this.commit_network_policy(next, false, w, cx);
+                                    })),
+                                ))
+                                .child(
+                                    v_flex()
+                                        .pt_2()
+                                        .gap_2p5()
+                                        .child(
+                                            v_flex()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(theme.secondary_foreground)
+                                                        .child(t::NET_CUSTOM_DIRECT),
+                                                )
+                                                .child(
+                                                    div().font_family(mono_family.clone()).child(
+                                                        kit::styled_input(
+                                                            Input::new(
+                                                                &self.network.direct_rules_input,
                                                             )
-                                                            .child(
-                                                                div()
-                                                                    .text_xs()
-                                                                    .text_color(muted)
-                                                                    .child(t::NET_MIRROR_HF_DESC),
-                                                            ),
-                                                    )
-                                                    .child(
-                                                        Switch::new("net-mirror-hf-switch")
                                                             .small()
-                                                            .checked(hf_enabled)
-                                                            .accessibility_label(
-                                                                t::NET_MIRROR_HF_NAME,
-                                                            )
-                                                            .on_change(cx.listener(
-                                                                |this, checked: &bool, w, cx| {
-                                                                    this.toggle_mirror(
-                                                                        MirrorKind::ReplaceHost,
-                                                                        *checked,
-                                                                        w,
-                                                                        cx,
-                                                                    );
-                                                                },
-                                                            )),
+                                                            .h_7(),
+                                                            cx,
+                                                        ),
                                                     ),
-                                            )
-                                            .child(
-                                                h_flex()
-                                                    .gap_2()
-                                                    .child(
-                                                        div()
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .font_family(mono_family.clone())
-                                                            .child(kit::styled_input(
-                                                                Input::new(
-                                                                    &self.network.hf_mirror_input,
-                                                                )
-                                                                .small(),
-                                                                cx,
-                                                            )),
-                                                    )
-                                                    .child(
-                                                        Button::new("net-save-hf-mirror")
-                                                            .outline()
-                                                            .small()
-                                                            .label(t::NET_APPLY)
-                                                            .on_click(cx.listener(
-                                                                |this, _, w, cx| {
-                                                                    this.save_mirror_target(
-                                                                        MirrorKind::ReplaceHost,
-                                                                        w,
-                                                                        cx,
-                                                                    );
-                                                                },
-                                                            )),
-                                                    ),
-                                            ),
-                                    )
-                                    .child(
-                                        v_flex()
-                                            .gap_2()
-                                            .child(
-                                                h_flex()
-                                                    .justify_between()
-                                                    .items_center()
-                                                    .gap_3()
-                                                    .child(
-                                                        v_flex()
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .gap_0p5()
-                                                            .child(
-                                                                div()
-                                                                    .text_sm()
-                                                                    .font_weight(FontWeight::MEDIUM)
-                                                                    .child(t::NET_MIRROR_GH_NAME),
-                                                            )
-                                                            .child(
-                                                                div()
-                                                                    .text_xs()
-                                                                    .text_color(muted)
-                                                                    .child(t::NET_MIRROR_GH_DESC),
-                                                            ),
-                                                    )
-                                                    .child(
-                                                        Switch::new("net-mirror-gh-switch")
-                                                            .small()
-                                                            .checked(gh_enabled)
-                                                            .accessibility_label(
-                                                                t::NET_MIRROR_GH_NAME,
-                                                            )
-                                                            .on_change(cx.listener(
-                                                                |this, checked: &bool, w, cx| {
-                                                                    this.toggle_mirror(
-                                                                        MirrorKind::PrefixUrl,
-                                                                        *checked,
-                                                                        w,
-                                                                        cx,
-                                                                    );
-                                                                },
-                                                            )),
-                                                    ),
-                                            )
-                                            .child(
-                                                h_flex()
-                                                    .gap_2()
-                                                    .child(
-                                                        div()
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .font_family(mono_family.clone())
-                                                            .child(kit::styled_input(
-                                                                Input::new(
-                                                                    &self.network.gh_mirror_input,
-                                                                )
-                                                                .small(),
-                                                                cx,
-                                                            )),
-                                                    )
-                                                    .child(
-                                                        Button::new("net-save-gh-mirror")
-                                                            .outline()
-                                                            .small()
-                                                            .label(t::NET_APPLY)
-                                                            .on_click(cx.listener(
-                                                                |this, _, w, cx| {
-                                                                    this.save_mirror_target(
-                                                                        MirrorKind::PrefixUrl,
-                                                                        w,
-                                                                        cx,
-                                                                    );
-                                                                },
-                                                            )),
-                                                    ),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                // 卡片 3：实时下载路线测试器
-                                hero::whisper_card(cx)
-                                    .max_w(rems(50.))
-                                    .px_4()
-                                    .py_3()
-                                    .gap_2p5()
-                                    .child(
-                                        h_flex()
-                                            .justify_between()
-                                            .items_start()
-                                            .gap_2()
-                                            .child(
-                                                v_flex()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .gap_0p5()
-                                                    .child(
-                                                        div()
-                                                            .font_weight(FontWeight::SEMIBOLD)
-                                                            .child(t::NET_TESTER_CARD_TITLE),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(muted)
-                                                            .child(t::NET_TESTER_CARD_HINT),
-                                                    ),
-                                            )
-                                            .child(h_flex().gap_1().flex_none().children(
-                                                t::NET_TESTER_EXAMPLES.into_iter().enumerate().map(
-                                                    |(ix, (label, sample_url))| {
-                                                        Button::new(("net-sample", ix as u64))
-                                                            .ghost()
-                                                            .xsmall()
-                                                            .label(label)
-                                                            .on_click(cx.listener(
-                                                                move |this, _, w, cx| {
-                                                                    this.network
-                                                                        .probe_url_input
-                                                                        .update(cx, |s, cx| {
-                                                                            s.set_value(
-                                                                                sample_url, w, cx,
-                                                                            )
-                                                                        });
-                                                                    cx.notify();
-                                                                },
-                                                            ))
-                                                    },
                                                 ),
-                                            )),
-                                    )
-                                    .child(
-                                        div().font_family(mono_family.clone()).child(
-                                            kit::styled_input(
-                                                Input::new(&self.network.probe_url_input)
+                                        )
+                                        .child(
+                                            v_flex()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(theme.secondary_foreground)
+                                                        .child(t::NET_CUSTOM_PROXY),
+                                                )
+                                                .child(
+                                                    div().font_family(mono_family.clone()).child(
+                                                        kit::styled_input(
+                                                            Input::new(
+                                                                &self.network.proxy_rules_input,
+                                                            )
+                                                            .small()
+                                                            .h_7(),
+                                                            cx,
+                                                        ),
+                                                    ),
+                                                ),
+                                        )
+                                        .child(
+                                            h_flex().justify_end().child(
+                                                Button::new("net-save-rules")
+                                                    .outline()
                                                     .small()
-                                                    .cleanable(true),
-                                                cx,
+                                                    .h_7()
+                                                    .px_3()
+                                                    .label(t::NET_SAVE_RULES)
+                                                    .on_click(cx.listener(|this, _, w, cx| {
+                                                        this.save_custom_rules(w, cx);
+                                                    })),
                                             ),
                                         ),
-                                    )
-                                    .child(if let Some(trace) = probe_trace {
-                                        let reason = trace.reason.clone();
-                                        let effective = trace.effective_host.clone();
-                                        let show_hop = effective.as_ref().is_some_and(|eff| {
-                                            trace.uses_mirror()
-                                                || probe_origin_host.as_deref()
-                                                    != Some(eff.as_str())
-                                        });
-                                        let hop_text = show_hop.then(|| {
-                                            format!(
-                                                "{} → {}",
-                                                probe_origin_host.as_deref().unwrap_or("—"),
-                                                effective.as_deref().unwrap_or("—")
-                                            )
-                                        });
-                                        let endpoint = trace
-                                            .uses_proxy()
-                                            .then(|| trace.proxy_endpoint.clone())
-                                            .flatten();
-                                        h_flex()
-                                            .px_3()
-                                            .py_2()
-                                            .gap_2p5()
-                                            .items_center()
-                                            .rounded_md()
-                                            .bg(theme.secondary.opacity(0.45))
-                                            .border_1()
-                                            .border_color(row_divider)
-                                            .child(
-                                                kit::RouteBadge::new(
-                                                    "settings-route-preview",
-                                                    trace,
+                                );
+                            // 卡片 2：镜像站加速与 0 字节回退
+                            let mirror_card = hero::whisper_card(cx)
+                                .w_full()
+                                .px_4()
+                                .py_3()
+                                .gap_3()
+                                .child(
+                                    v_flex()
+                                        .gap_0p5()
+                                        .child(
+                                            div()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .child(t::NET_MIRROR_CARD_TITLE),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(t::NET_MIRROR_CARD_HINT),
+                                        ),
+                                )
+                                .child(
+                                    v_flex()
+                                        .gap_2()
+                                        .pb_3()
+                                        .border_b_1()
+                                        .border_color(row_divider)
+                                        .child(
+                                            h_flex()
+                                                .justify_between()
+                                                .items_center()
+                                                .gap_3()
+                                                .child(
+                                                    v_flex()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .gap_0p5()
+                                                        .child(
+                                                            div()
+                                                                .text_sm()
+                                                                .font_weight(FontWeight::MEDIUM)
+                                                                .child(t::NET_MIRROR_HF_NAME),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(muted)
+                                                                .child(t::NET_MIRROR_HF_DESC),
+                                                        ),
                                                 )
+                                                .child(
+                                                    Switch::new("net-mirror-hf-switch")
+                                                        .small()
+                                                        .checked(hf_enabled)
+                                                        .accessibility_label(t::NET_MIRROR_HF_NAME)
+                                                        .on_change(cx.listener(
+                                                            |this, checked: &bool, w, cx| {
+                                                                this.toggle_mirror(
+                                                                    MirrorKind::ReplaceHost,
+                                                                    *checked,
+                                                                    w,
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        )),
+                                                ),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .font_family(mono_family.clone())
+                                                        .child(kit::styled_input(
+                                                            Input::new(
+                                                                &self.network.hf_mirror_input,
+                                                            )
+                                                            .small()
+                                                            .h_7(),
+                                                            cx,
+                                                        )),
+                                                )
+                                                .child(
+                                                    Button::new("net-save-hf-mirror")
+                                                        .outline()
+                                                        .small()
+                                                        .h_7()
+                                                        .px_3()
+                                                        .label(t::NET_APPLY)
+                                                        .on_click(cx.listener(|this, _, w, cx| {
+                                                            this.save_mirror_target(
+                                                                MirrorKind::ReplaceHost,
+                                                                w,
+                                                                cx,
+                                                            );
+                                                        })),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    v_flex()
+                                        .gap_2()
+                                        .child(
+                                            h_flex()
+                                                .justify_between()
+                                                .items_center()
+                                                .gap_3()
+                                                .child(
+                                                    v_flex()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .gap_0p5()
+                                                        .child(
+                                                            div()
+                                                                .text_sm()
+                                                                .font_weight(FontWeight::MEDIUM)
+                                                                .child(t::NET_MIRROR_GH_NAME),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(muted)
+                                                                .child(t::NET_MIRROR_GH_DESC),
+                                                        ),
+                                                )
+                                                .child(
+                                                    Switch::new("net-mirror-gh-switch")
+                                                        .small()
+                                                        .checked(gh_enabled)
+                                                        .accessibility_label(t::NET_MIRROR_GH_NAME)
+                                                        .on_change(cx.listener(
+                                                            |this, checked: &bool, w, cx| {
+                                                                this.toggle_mirror(
+                                                                    MirrorKind::PrefixUrl,
+                                                                    *checked,
+                                                                    w,
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        )),
+                                                ),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .font_family(mono_family.clone())
+                                                        .child(kit::styled_input(
+                                                            Input::new(
+                                                                &self.network.gh_mirror_input,
+                                                            )
+                                                            .small()
+                                                            .h_7(),
+                                                            cx,
+                                                        )),
+                                                )
+                                                .child(
+                                                    Button::new("net-save-gh-mirror")
+                                                        .outline()
+                                                        .small()
+                                                        .h_7()
+                                                        .px_3()
+                                                        .label(t::NET_APPLY)
+                                                        .on_click(cx.listener(|this, _, w, cx| {
+                                                            this.save_mirror_target(
+                                                                MirrorKind::PrefixUrl,
+                                                                w,
+                                                                cx,
+                                                            );
+                                                        })),
+                                                ),
+                                        ),
+                                );
+                            // 卡片 3：实时下载路线测试器
+                            let tester_card = hero::whisper_card(cx)
+                                .w_full()
+                                .px_4()
+                                .py_3()
+                                .gap_2p5()
+                                .child(
+                                    h_flex()
+                                        .justify_between()
+                                        .items_start()
+                                        .gap_2()
+                                        .child(
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap_0p5()
+                                                .child(
+                                                    div()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .child(t::NET_TESTER_CARD_TITLE),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(muted)
+                                                        .child(t::NET_TESTER_CARD_HINT),
+                                                ),
+                                        )
+                                        .child(h_flex().gap_1().flex_none().children(
+                                            t::NET_TESTER_EXAMPLES.into_iter().enumerate().map(
+                                                |(ix, (label, sample_url))| {
+                                                    Button::new(("net-sample", ix as u64))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label(label)
+                                                        .on_click(cx.listener(
+                                                            move |this, _, w, cx| {
+                                                                this.network
+                                                                    .probe_url_input
+                                                                    .update(cx, |s, cx| {
+                                                                        s.set_value(
+                                                                            sample_url, w, cx,
+                                                                        )
+                                                                    });
+                                                                cx.notify();
+                                                            },
+                                                        ))
+                                                },
+                                            ),
+                                        )),
+                                )
+                                .child(
+                                    div().font_family(mono_family.clone()).child(
+                                        kit::styled_input(
+                                            Input::new(&self.network.probe_url_input)
+                                                .small()
+                                                .h_7()
+                                                .cleanable(true),
+                                            cx,
+                                        ),
+                                    ),
+                                )
+                                .child(if let Some(trace) = probe_trace {
+                                    let reason = trace.reason.clone();
+                                    let effective = trace.effective_host.clone();
+                                    let show_hop = effective.as_ref().is_some_and(|eff| {
+                                        trace.uses_mirror()
+                                            || probe_origin_host.as_deref() != Some(eff.as_str())
+                                    });
+                                    let hop_text = show_hop.then(|| {
+                                        format!(
+                                            "{} → {}",
+                                            probe_origin_host.as_deref().unwrap_or("—"),
+                                            effective.as_deref().unwrap_or("—")
+                                        )
+                                    });
+                                    let endpoint = trace
+                                        .uses_proxy()
+                                        .then(|| trace.proxy_endpoint.clone())
+                                        .flatten();
+                                    h_flex()
+                                        .px_3()
+                                        .py_2()
+                                        .gap_2p5()
+                                        .items_center()
+                                        .rounded_md()
+                                        .bg(theme.secondary.opacity(0.45))
+                                        .border_1()
+                                        .border_color(row_divider)
+                                        .child(
+                                            kit::RouteBadge::new("settings-route-preview", trace)
                                                 .origin_url(probe_url)
                                                 .predicted(true)
                                                 .compact(false),
-                                            )
-                                            .child(
-                                                v_flex()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .gap_0p5()
-                                                    .child(
+                                        )
+                                        .child(
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap_0p5()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(theme.foreground)
+                                                        .truncate()
+                                                        .child(reason),
+                                                )
+                                                .when_some(hop_text, |col, hop| {
+                                                    col.child(
                                                         div()
                                                             .text_xs()
-                                                            .text_color(theme.foreground)
+                                                            .font_family(mono_family.clone())
+                                                            .text_color(muted)
                                                             .truncate()
-                                                            .child(reason),
+                                                            .child(hop),
                                                     )
-                                                    .when_some(hop_text, |col, hop| {
-                                                        col.child(
-                                                            div()
-                                                                .text_xs()
-                                                                .font_family(mono_family.clone())
-                                                                .text_color(muted)
-                                                                .truncate()
-                                                                .child(hop),
-                                                        )
-                                                    }),
+                                                }),
+                                        )
+                                        .when_some(endpoint, |bar, ep| {
+                                            bar.child(
+                                                div()
+                                                    .flex_none()
+                                                    .text_xs()
+                                                    .font_family(mono_family.clone())
+                                                    .text_color(muted)
+                                                    .child(ep),
                                             )
-                                            .when_some(endpoint, |bar, ep| {
-                                                bar.child(
-                                                    div()
-                                                        .flex_none()
-                                                        .text_xs()
-                                                        .font_family(mono_family.clone())
-                                                        .text_color(muted)
-                                                        .child(ep),
-                                                )
-                                            })
-                                            .into_any_element()
-                                    } else {
-                                        div()
-                                            .px_3()
-                                            .py_2()
-                                            .rounded_md()
-                                            .bg(theme.secondary.opacity(0.35))
-                                            .text_xs()
-                                            .text_color(muted)
-                                            .child(t::ROUTE_PREVIEW_EMPTY)
-                                            .into_any_element()
-                                    }),
-                            )
+                                        })
+                                        .into_any_element()
+                                } else {
+                                    div()
+                                        .px_3()
+                                        .py_2()
+                                        .rounded_md()
+                                        .bg(theme.secondary.opacity(0.35))
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(t::ROUTE_PREVIEW_EMPTY)
+                                        .into_any_element()
+                                });
+                            let right_col = v_flex()
+                                .w_full()
+                                .gap_4()
+                                .child(mirror_card)
+                                .child(tester_card);
+                            view.when_some(self.network.error, |v, msg| {
+                                v.child(kit::StatusBanner::new(
+                                    kit::Tone::Danger,
+                                    Glyph::CircleAlert,
+                                    msg,
+                                ))
+                            })
+                            .child(two_col(
+                                proxy_card.into_any_element(),
+                                right_col.into_any_element(),
+                            ))
                         })
                         .when(section == SECTION_SHORTCUTS, |view| {
-                            let total = t::KEYS.len();
-                            view.child(
-                                hero::whisper_card(cx)
-                                    .max_w(rems(50.))
-                                    .px_4()
-                                    .py_1()
-                                    .children(t::KEYS.into_iter().enumerate().map(
-                                        |(ix, (label, keys))| {
-                                            row(label, ix + 1 == total)
-                                                .child(Kbd::label(keys).outline())
-                                        },
-                                    )),
-                            )
+                            if wide {
+                                let mid = t::KEYS.len().div_ceil(2);
+                                let (left_keys, right_keys) = t::KEYS.split_at(mid);
+                                let build_card = |slice: &[(&'static str, &'static str)]| {
+                                    let len = slice.len();
+                                    hero::whisper_card(cx).w_full().px_4().py_1().children(
+                                        slice.iter().copied().enumerate().map(
+                                            |(ix, (label, keys))| {
+                                                row(label, ix + 1 == len)
+                                                    .child(Kbd::label(keys).outline())
+                                            },
+                                        ),
+                                    )
+                                };
+                                view.child(two_col(
+                                    build_card(left_keys).into_any_element(),
+                                    build_card(right_keys).into_any_element(),
+                                ))
+                            } else {
+                                let total = t::KEYS.len();
+                                view.child(hero::whisper_card(cx).w_full().px_4().py_1().children(
+                                    t::KEYS.into_iter().enumerate().map(|(ix, (label, keys))| {
+                                        row(label, ix + 1 == total)
+                                            .child(Kbd::label(keys).outline())
+                                    }),
+                                ))
+                            }
                         })
                         .when(section == SECTION_UPDATES, |view| {
                             let status = self.controller.release();
@@ -2192,144 +2224,134 @@ impl Shell {
                                 Release::Unavailable => t::MISSING_RELEASE,
                                 _ => "",
                             };
-                            view.child(
-                                hero::whisper_card(cx)
-                                    .max_w(rems(50.))
-                                    .px_4()
-                                    .py_3()
-                                    .gap_3()
-                                    .child(div().text_color(muted).text_xs().child(t::RELEASE_HINT))
-                                    .child(
-                                        v_flex()
-                                            .gap_1p5()
-                                            .child(div().text_xs().child(t::REPOSITORY))
-                                            .child(
-                                                component::link::Link::new("project-repository")
-                                                    .href(rainfall_app::REPOSITORY)
-                                                    .child(rainfall_app::REPOSITORY),
-                                            ),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .gap_3()
-                                            .items_center()
-                                            .child(
-                                                Button::new("check-release")
-                                                    .small()
-                                                    .label(t::CHECK_NOW)
-                                                    .disabled(
-                                                        status == Release::Checking
-                                                            || status.is_downloading(),
-                                                    )
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.controller.check_updates();
-                                                        cx.notify();
-                                                    })),
-                                            )
-                                            .when(status == Release::Checking, |row| {
-                                                row.child(kit::ShimmerHint::new(t::CHECKING))
-                                            })
-                                            .when(
-                                                status != Release::Checking && !message.is_empty(),
-                                                |row| {
-                                                    row.child(
+                            let release_card = hero::whisper_card(cx)
+                                .w_full()
+                                .px_4()
+                                .py_3()
+                                .gap_3()
+                                .child(div().text_color(muted).text_xs().child(t::RELEASE_HINT))
+                                .child(
+                                    v_flex()
+                                        .gap_1p5()
+                                        .child(div().text_xs().child(t::REPOSITORY))
+                                        .child(
+                                            component::link::Link::new("project-repository")
+                                                .href(rainfall_app::REPOSITORY)
+                                                .child(rainfall_app::REPOSITORY),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_3()
+                                        .items_center()
+                                        .flex_wrap()
+                                        .child(
+                                            Button::new("check-release")
+                                                .small()
+                                                .h_7()
+                                                .px_3()
+                                                .label(t::CHECK_NOW)
+                                                .disabled(
+                                                    status == Release::Checking
+                                                        || status.is_downloading(),
+                                                )
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.controller.check_updates();
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .when(status == Release::Checking, |row| {
+                                            row.child(kit::ShimmerHint::new(t::CHECKING))
+                                        })
+                                        .when(
+                                            status != Release::Checking && !message.is_empty(),
+                                            |row| {
+                                                row.child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(muted)
+                                                        .child(message),
+                                                )
+                                            },
+                                        )
+                                        .when_some(status.info().cloned(), |row, info| {
+                                            let summary =
+                                                update_ui::settings_update_summary(&info, &status);
+                                            let action_label =
+                                                update_ui::settings_update_action_label(&status);
+                                            let ready = matches!(status, Release::Ready { .. });
+                                            row.child(
+                                                h_flex()
+                                                    .gap_2()
+                                                    .items_center()
+                                                    .child(
                                                         div()
                                                             .text_xs()
-                                                            .text_color(muted)
-                                                            .child(message),
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(if ready {
+                                                                theme.success
+                                                            } else {
+                                                                theme.foreground
+                                                            })
+                                                            .child(summary),
                                                     )
-                                                },
-                                            )
-                                            .when_some(status.info().cloned(), |row, info| {
-                                                let summary = update_ui::settings_update_summary(
-                                                    &info, &status,
-                                                );
-                                                let action_label =
-                                                    update_ui::settings_update_action_label(
-                                                        &status,
-                                                    );
-                                                let ready = matches!(status, Release::Ready { .. });
-                                                row.child(
-                                                    h_flex()
-                                                        .gap_2()
-                                                        .items_center()
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .font_weight(FontWeight::MEDIUM)
-                                                                .text_color(if ready {
-                                                                    theme.success
-                                                                } else {
-                                                                    theme.foreground
-                                                                })
-                                                                .child(summary),
+                                                    .when_some(action_label, |bar, label| {
+                                                        bar.child(
+                                                            Button::new("settings-open-update")
+                                                                .when(ready, |b| b.primary())
+                                                                .when(!ready, |b| b.outline())
+                                                                .small()
+                                                                .h_7()
+                                                                .px_2p5()
+                                                                .icon(Icon::new(Glyph::ArrowUp))
+                                                                .label(label)
+                                                                .on_click(cx.listener(
+                                                                    |this, _, w, cx| {
+                                                                        this.open_update_dialog(
+                                                                            w, cx,
+                                                                        );
+                                                                    },
+                                                                )),
                                                         )
-                                                        .when_some(action_label, |bar, label| {
-                                                            bar.child(
-                                                                Button::new("settings-open-update")
-                                                                    .when(ready, |b| b.primary())
-                                                                    .when(!ready, |b| b.outline())
-                                                                    .xsmall()
-                                                                    .icon(Icon::new(Glyph::ArrowUp))
-                                                                    .label(label)
-                                                                    .on_click(cx.listener(
-                                                                        |this, _, w, cx| {
-                                                                            this.open_update_dialog(
-                                                                                w, cx,
-                                                                            );
-                                                                        },
-                                                                    )),
-                                                            )
-                                                        }),
-                                                )
-                                            }),
-                                    )
-                                    .child(
-                                        v_flex()
-                                            .pt_2()
-                                            .border_t_1()
-                                            .border_color(row_divider)
-                                            .child(
-                                                row(t::AUTO_CHECK, false).child(
-                                                    TabBar::new("automatic")
-                                                        .segmented()
-                                                        .small()
-                                                        .children(t::AUTO_OPTIONS)
-                                                        .selected_index(usize::from(
-                                                            prefs.automatic,
-                                                        ))
-                                                        .on_click(cx.listener(
-                                                            |this, i: &usize, _, cx| {
-                                                                this.controller.configure(|p| {
-                                                                    p.automatic = *i == 1
-                                                                });
-                                                                cx.notify();
-                                                            },
-                                                        )),
-                                                ),
+                                                    }),
                                             )
-                                            .child(
-                                                row(t::UPDATE_AUTO_DOWNLOAD, true).child(
-                                                    TabBar::new("auto-download-update")
-                                                        .segmented()
-                                                        .small()
-                                                        .children(t::AUTO_OPTIONS)
-                                                        .selected_index(usize::from(
-                                                            prefs.auto_download_update,
-                                                        ))
-                                                        .on_click(cx.listener(
-                                                            |this, i: &usize, _, cx| {
-                                                                this.controller
-                                                                    .set_auto_download_update(
-                                                                        *i == 1,
-                                                                    );
-                                                                cx.notify();
-                                                            },
-                                                        )),
-                                                ),
-                                            ),
+                                        }),
+                                );
+                            let policy_card = hero::whisper_card(cx)
+                                .w_full()
+                                .px_4()
+                                .py_1()
+                                .child(
+                                    row(t::AUTO_CHECK, false).child(
+                                        TabBar::new("automatic")
+                                            .segmented()
+                                            .small()
+                                            .children(t::AUTO_OPTIONS)
+                                            .selected_index(usize::from(prefs.automatic))
+                                            .on_click(cx.listener(|this, i: &usize, _, cx| {
+                                                this.controller
+                                                    .configure(|p| p.automatic = *i == 1);
+                                                cx.notify();
+                                            })),
                                     ),
-                            )
+                                )
+                                .child(
+                                    row(t::UPDATE_AUTO_DOWNLOAD, true).child(
+                                        TabBar::new("auto-download-update")
+                                            .segmented()
+                                            .small()
+                                            .children(t::AUTO_OPTIONS)
+                                            .selected_index(usize::from(prefs.auto_download_update))
+                                            .on_click(cx.listener(|this, i: &usize, _, cx| {
+                                                this.controller.set_auto_download_update(*i == 1);
+                                                cx.notify();
+                                            })),
+                                    ),
+                                );
+                            view.child(two_col(
+                                release_card.into_any_element(),
+                                policy_card.into_any_element(),
+                            ))
                         }),
                 ),
             )

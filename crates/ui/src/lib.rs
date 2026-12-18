@@ -831,7 +831,7 @@ impl Render for Shell {
             })
             .child(match self.pages.current {
                 1 => self.statistics(window, cx).into_any_element(),
-                2 => self.settings(cx).into_any_element(),
+                2 => self.settings(window, cx).into_any_element(),
                 _ => self.downloads(window, cx).into_any_element(),
             })
             .child(self.render_footer(cx))
