@@ -102,75 +102,88 @@ impl Draft {
             let pending = fields.pending.get();
             let submit = fields.clone();
             let immediate = fields.immediate.clone();
-            dialog
-                .close_button(!pending)
-                .keyboard(!pending)
-                .overlay_closable(!pending)
-                .title(t::NEW_TITLE)
-                .w(w.rem_size() * 35.)
-                .child(
-                    v_flex()
-                        .gap_4()
-                        .child(field(t::URL, &fields.url, pending).when(
-                            !url.is_empty() && !has_http_host(&url),
-                            |view| {
-                                view.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().danger)
-                                        .child(t::INVALID_URL),
-                                )
-                            },
+            kit::apply_overlay_surface(
+                dialog
+                    .close_button(!pending)
+                    .keyboard(!pending)
+                    .overlay_closable(!pending)
+                    .title(t::NEW_TITLE)
+                    .w(w.rem_size() * 35.),
+                cx,
+            )
+            .child(
+                v_flex()
+                    .gap_4()
+                    .child(field(t::URL, &fields.url, pending, cx).when(
+                        !url.is_empty() && !has_http_host(&url),
+                        |view| {
+                            view.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().danger)
+                                    .child(t::INVALID_URL),
+                            )
+                        },
+                    ))
+                    .child(field(t::SAVE, &fields.directory, pending, cx))
+                    .child(field(t::NAME, &fields.name, pending, cx))
+                    .child(
+                        Checkbox::new("immediate")
+                            .label(t::IMMEDIATE)
+                            .checked(immediate.get())
+                            .disabled(pending)
+                            .on_change(move |checked, w, _| {
+                                immediate.set(*checked);
+                                w.refresh()
+                            }),
+                    )
+                    .when_some(fields.error.get(), |v, e| {
+                        v.child(kit::StatusBanner::new(
+                            kit::Tone::Danger,
+                            Glyph::CircleAlert,
+                            t::fault(e),
                         ))
-                        .child(field(t::SAVE, &fields.directory, pending))
-                        .child(field(t::NAME, &fields.name, pending))
-                        .child(
-                            Checkbox::new("immediate")
-                                .label(t::IMMEDIATE)
-                                .checked(immediate.get())
-                                .disabled(pending)
-                                .on_change(move |checked, w, _| {
-                                    immediate.set(*checked);
-                                    w.refresh()
-                                }),
-                        )
-                        .when_some(fields.error.get(), |v, e| {
-                            v.child(div().text_color(cx.theme().danger).child(t::fault(e)))
-                        }),
-                )
-                .footer(
-                    h_flex()
-                        .justify_end()
-                        .gap_2()
-                        .child(
-                            Button::new("close")
-                                .outline()
-                                .disabled(pending)
-                                .label(t::CLOSE)
-                                .on_click(|_, w, cx| w.close_dialog(cx)),
-                        )
-                        .child(
-                            Button::new("start")
-                                .primary()
-                                .loading(pending)
-                                .disabled(pending || !has_http_host(&url))
-                                .label(if fields.immediate.get() {
-                                    t::START
-                                } else {
-                                    t::ADD
-                                })
-                                .on_click(move |_, w, cx| submit.submit(w, cx)),
-                        ),
-                )
+                    }),
+            )
+            .footer(
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("close")
+                            .outline()
+                            .disabled(pending)
+                            .label(t::CLOSE)
+                            .on_click(|_, w, cx| w.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("start")
+                            .primary()
+                            .loading(pending)
+                            .disabled(pending || !has_http_host(&url))
+                            .label(if fields.immediate.get() {
+                                t::START
+                            } else {
+                                t::ADD
+                            })
+                            .on_click(move |_, w, cx| submit.submit(w, cx)),
+                    ),
+            )
         });
     }
 }
 
-fn field(label: &'static str, input: &Entity<InputState>, pending: bool) -> Div {
+fn field(label: &'static str, input: &Entity<InputState>, pending: bool, cx: &App) -> Div {
     v_flex()
-        .gap_1()
-        .child(label)
-        .child(Input::new(input).disabled(pending))
+        .gap_1p5()
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(cx.theme().secondary_foreground)
+                .child(label),
+        )
+        .child(kit::styled_input(Input::new(input).disabled(pending), cx))
 }
 
 // Only an editing hint. The engine parses the URL before any request.

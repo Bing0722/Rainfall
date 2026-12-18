@@ -385,11 +385,15 @@ impl TableDelegate for Downloads {
         if !self.loaded {
             return h_flex()
                 .size_full()
+                .items_center()
                 .justify_center()
                 .child(if self.failed {
-                    t::NO_DATABASE
+                    div()
+                        .text_color(cx.theme().danger)
+                        .child(t::NO_DATABASE)
+                        .into_any_element()
                 } else {
-                    t::LOADING
+                    kit::ShimmerHint::new(t::LOADING).into_any_element()
                 })
                 .into_any_element();
         }
@@ -610,7 +614,6 @@ impl Shell {
     pub(super) fn downloads(&self, w: &Window, cx: &Context<Self>) -> impl IntoElement {
         let selected = self.selected(cx);
         let q = self.table.read(cx).delegate().list.queue_summary();
-        let muted = cx.theme().muted_foreground;
         let show = hero::hero_fits_height(&self.pages, w.viewport_size().height / w.rem_size());
         v_flex()
             .relative()
@@ -621,35 +624,22 @@ impl Shell {
             .gap_3()
             .when(show, |view| view.child(self.render_hero_band(&q, w, cx)))
             .when_some(selected.as_ref().and_then(Row::error), |v, e| {
-                v.child(
-                    h_flex()
-                        .gap_2()
-                        .px_3()
-                        .py_1p5()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(cx.theme().danger)
-                        .text_xs()
-                        .text_color(cx.theme().danger)
-                        .child(Icon::new(Glyph::CircleAlert).xsmall())
-                        .child(t::failure(e)),
-                )
+                v.child(kit::StatusBanner::new(
+                    kit::Tone::Danger,
+                    Glyph::CircleAlert,
+                    t::failure(e),
+                ))
             })
             .when(
                 selected
                     .as_ref()
                     .is_some_and(|r| r.state() == TaskState::Downloading && !r.resumable()),
                 |v| {
-                    v.child(
-                        h_flex()
-                            .gap_2()
-                            .px_3()
-                            .py_1()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(Icon::new(Glyph::Info).xsmall())
-                            .child(t::NON_RESUMABLE),
-                    )
+                    v.child(kit::StatusBanner::new(
+                        kit::Tone::Warning,
+                        Glyph::Info,
+                        t::NON_RESUMABLE,
+                    ))
                 },
             )
             .child(
@@ -737,7 +727,14 @@ impl Shell {
             RowCommand::Open => open(&row, false, cx),
             RowCommand::Reveal => open(&row, true, cx),
             RowCommand::CopyUrl => {
-                cx.write_to_clipboard(ClipboardItem::new_string(row.url().to_owned()))
+                cx.write_to_clipboard(ClipboardItem::new_string(row.url().to_owned()));
+                self.notify_toast(
+                    w,
+                    cx,
+                    toast::ToastKind::Success,
+                    t::TOAST_COPIED_URL_TITLE,
+                    row.name().to_owned(),
+                );
             }
             RowCommand::Details => self.open_details(id, w, cx),
             RowCommand::Remove => self.remove_record(w, cx),
@@ -759,11 +756,22 @@ impl Shell {
                 .map(Row::id)
                 .collect()
         };
+        let mut removed = 0usize;
         for id in ids {
             if let Err(e) = self.controller.remove(id) {
                 self.fault = Some(e);
                 break;
             }
+            removed += 1;
+        }
+        if removed > 0 {
+            self.notify_toast(
+                w,
+                cx,
+                toast::ToastKind::Info,
+                t::TOAST_CLEARED_TITLE,
+                t::cleared_count(removed),
+            );
         }
         cx.notify();
     }
@@ -778,7 +786,7 @@ impl Shell {
         let weak = cx.weak_entity();
         let choice = std::rc::Rc::new(std::cell::Cell::new(false));
         let avail = RowAvailability::evaluate(self.ready, Some(&row));
-        w.open_alert_dialog(cx, move |alert, _, _| {
+        w.open_alert_dialog(cx, move |alert, _, cx| {
             let weak = weak.clone();
             let id = row.id();
             let delete = choice.get();
@@ -791,13 +799,12 @@ impl Shell {
             } else {
                 t::KEEP_FILE
             };
-            alert
-                .title(t::remove_title(row.name()))
-                .description(
-                    v_flex()
-                        .gap_3()
-                        .child(description)
-                        .when(avail.delete_file, |view| {
+            kit::apply_overlay_surface(
+                alert
+                    .title(t::remove_title(row.name()))
+                    .description(v_flex().gap_3().child(description).when(
+                        avail.delete_file,
+                        |view| {
                             view.child(
                                 component::checkbox::Checkbox::new("remove-file")
                                     .label(t::WITH_FILE)
@@ -807,35 +814,37 @@ impl Shell {
                                         w.refresh()
                                     }),
                             )
-                        }),
-                )
-                .confirm()
-                .ok_text(if delete { t::DELETE_FILE } else { t::REMOVE })
-                .when(delete, |alert| {
-                    alert.ok_variant(component::button::ButtonVariant::Danger)
-                })
-                .cancel_text(t::CANCEL)
-                .on_ok(move |_, _, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        if let Some(current) =
-                            this.selected(cx).filter(|r| r.id() == id && r.can_remove())
-                        {
-                            this.fault = if delete {
-                                if current.revision().0 != confirmed.revision().0
-                                    || current.target() != confirmed.target()
-                                {
-                                    Some(Fault::FileChanged)
+                        },
+                    ))
+                    .confirm()
+                    .ok_text(if delete { t::DELETE_FILE } else { t::REMOVE })
+                    .when(delete, |alert| {
+                        alert.ok_variant(component::button::ButtonVariant::Danger)
+                    })
+                    .cancel_text(t::CANCEL)
+                    .on_ok(move |_, _, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            if let Some(current) =
+                                this.selected(cx).filter(|r| r.id() == id && r.can_remove())
+                            {
+                                this.fault = if delete {
+                                    if current.revision().0 != confirmed.revision().0
+                                        || current.target() != confirmed.target()
+                                    {
+                                        Some(Fault::FileChanged)
+                                    } else {
+                                        this.controller.delete_file(&current).err()
+                                    }
                                 } else {
-                                    this.controller.delete_file(&current).err()
-                                }
-                            } else {
-                                this.controller.remove(id).err()
-                            };
-                            cx.notify();
-                        }
-                    });
-                    true
-                })
+                                    this.controller.remove(id).err()
+                                };
+                                cx.notify();
+                            }
+                        });
+                        true
+                    }),
+                cx,
+            )
         });
     }
 
@@ -902,6 +911,7 @@ impl Shell {
     fn apply_immediate(&mut self, event: Update, w: &mut Window, cx: &mut Context<Self>) {
         let mut id = self.selected(cx).map(|r| r.id());
         let mut created = false;
+        let mut pending_toast: Option<(toast::ToastKind, &'static str, String)> = None;
         match &event {
             Update::Error(error) => {
                 self.fault = Some(*error);
@@ -923,6 +933,47 @@ impl Shell {
                 self.pages.current = 0;
                 self.clear(&ClearSearch, w, cx);
                 id = Some(row.id());
+                if self.ready {
+                    pending_toast = Some((
+                        toast::ToastKind::Success,
+                        t::TOAST_ADDED_TITLE,
+                        row.name().to_owned(),
+                    ));
+                }
+            }
+            Update::Changed {
+                row,
+                created: false,
+            } if self.ready => {
+                // 仅在状态真实迁入终态（完成/失败）时推送一次轻量通知，避免进度刷新反复弹窗；
+                // 失败原因仍持久显示在任务行与右侧抽屉内（`docs/05` §10.2）。
+                let prev = self
+                    .table
+                    .read(cx)
+                    .delegate()
+                    .list
+                    .by_id(row.id())
+                    .map(Row::state);
+                if prev != Some(row.state()) {
+                    match row.state() {
+                        TaskState::Completed => {
+                            pending_toast = Some((
+                                toast::ToastKind::Success,
+                                t::TOAST_COMPLETED_TITLE,
+                                row.name().to_owned(),
+                            ));
+                        }
+                        TaskState::Failed => {
+                            let detail = row
+                                .error()
+                                .map(|code| format!("{} · {}", row.name(), t::failure(code)))
+                                .unwrap_or_else(|| row.name().to_owned());
+                            pending_toast =
+                                Some((toast::ToastKind::Error, t::TOAST_FAILED_TITLE, detail));
+                        }
+                        _ => {}
+                    }
+                }
             }
             Update::Removed(removed_id) if self.inspected_id == Some(*removed_id) => {
                 self.inspected_id = None;
@@ -941,6 +992,9 @@ impl Shell {
             }
             cx.notify();
         });
+        if let Some((kind, title, message)) = pending_toast {
+            self.notify_toast(w, cx, kind, title, message);
+        }
         cx.notify();
     }
 
@@ -963,26 +1017,29 @@ impl Shell {
         } else if !pause && row.can_resume() {
             if row.needs_restart() {
                 let weak = cx.weak_entity();
-                w.open_alert_dialog(cx, move |alert, _, _| {
+                w.open_alert_dialog(cx, move |alert, _, cx| {
                     let weak = weak.clone();
-                    alert
-                        .title(t::restart_title(row.name()))
-                        .description(t::RESTART_INFO)
-                        .confirm()
-                        .ok_text(t::RESTART)
-                        .cancel_text(t::CANCEL)
-                        .on_ok(move |_, _, cx| {
-                            let _ = weak.update(cx, |this, cx| {
-                                if this
-                                    .selected(cx)
-                                    .is_some_and(|r| r.id() == id && r.can_resume())
-                                {
-                                    this.fault = this.controller.resume(id, true).err();
-                                    cx.notify()
-                                }
-                            });
-                            true
-                        })
+                    kit::apply_overlay_surface(
+                        alert
+                            .title(t::restart_title(row.name()))
+                            .description(t::RESTART_INFO)
+                            .confirm()
+                            .ok_text(t::RESTART)
+                            .cancel_text(t::CANCEL)
+                            .on_ok(move |_, _, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    if this
+                                        .selected(cx)
+                                        .is_some_and(|r| r.id() == id && r.can_resume())
+                                    {
+                                        this.fault = this.controller.resume(id, true).err();
+                                        cx.notify()
+                                    }
+                                });
+                                true
+                            }),
+                        cx,
+                    )
                 });
             } else {
                 self.fault = self.controller.resume(id, false).err();

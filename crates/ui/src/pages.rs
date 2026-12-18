@@ -14,6 +14,7 @@ pub(super) struct Pages {
     backdrop: usize,
     density: usize,
     overview: usize,
+    pub(super) toast_placement: usize,
     range: usize,
     section: usize,
     peak_velocity: bool,
@@ -26,6 +27,7 @@ impl Pages {
             backdrop: p.backdrop,
             density: p.density,
             overview: p.overview,
+            toast_placement: p.toast_placement,
             ..Self::default()
         }
     }
@@ -184,13 +186,30 @@ impl Shell {
         self.controller.configure(|p| p.palette = None);
         theme::sync(&self.controller.preferences(), w, cx);
         self.customizer.sync_from_active(w, cx);
+        self.notify_toast(
+            w,
+            cx,
+            toast::ToastKind::Info,
+            t::TOAST_RESET_PALETTE_TITLE,
+            t::THEMES[self.pages.theme],
+        );
         cx.notify();
     }
 
     pub(super) fn import_share_code(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let raw = self.customizer.code_input.read(cx).value().to_string();
         match theme::Seeds::decode_code(&raw) {
-            Ok(seeds) => self.apply_custom_seeds(seeds, w, cx),
+            Ok(seeds) => {
+                let code = seeds.encode_code();
+                self.apply_custom_seeds(seeds, w, cx);
+                self.notify_toast(
+                    w,
+                    cx,
+                    toast::ToastKind::Success,
+                    t::TOAST_APPLIED_CODE_TITLE,
+                    code,
+                );
+            }
             Err(err) => {
                 self.customizer.code_error = Some(err);
                 cx.notify();
@@ -206,152 +225,156 @@ impl Shell {
         let overview_ix = self.pages.overview;
         let speed_ix = cx.global::<Limits>().speed;
 
-        Popover::new("quick-appearance-popover")
-            .anchor(Anchor::TopRight)
-            .trigger(
-                Button::new("quick-appearance-btn")
-                    .ghost()
-                    .small()
-                    .icon(Icon::new(Glyph::Settings))
-                    .accessibility_label(t::QUICK_SETTINGS)
-                    .tooltip(t::QUICK_SETTINGS),
-            )
-            .content(move |_, _, cx| {
-                let muted = cx.theme().muted_foreground;
-                let border = cx.theme().border;
-                let s_theme = shell.clone();
-                let s_backdrop = shell.clone();
-                let s_density = shell.clone();
-                let s_overview = shell.clone();
-                let s_speed = shell.clone();
-                let s_open = shell.clone();
-                let group = |label: &'static str, control: AnyElement| {
-                    v_flex()
-                        .gap_1p5()
-                        .child(div().text_xs().text_color(muted).child(label))
-                        .child(control)
-                };
+        kit::apply_elevated_surface(
+            Popover::new("quick-appearance-popover")
+                .anchor(Anchor::TopRight)
+                .arrow(true)
+                .trigger(
+                    Button::new("quick-appearance-btn")
+                        .ghost()
+                        .small()
+                        .icon(Icon::new(Glyph::Settings))
+                        .accessibility_label(t::QUICK_SETTINGS)
+                        .tooltip(t::QUICK_SETTINGS),
+                ),
+            cx,
+        )
+        .content(move |_, _, cx| {
+            let muted = cx.theme().muted_foreground;
+            let border = cx.theme().border;
+            let s_theme = shell.clone();
+            let s_backdrop = shell.clone();
+            let s_density = shell.clone();
+            let s_overview = shell.clone();
+            let s_speed = shell.clone();
+            let s_open = shell.clone();
+            let group = |label: &'static str, control: AnyElement| {
                 v_flex()
-                    .w_80()
-                    .p_3()
-                    .gap_3()
-                    .text_sm()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t::QUICK_SETTINGS),
-                    )
-                    .child(group(
-                        t::THEME,
-                        TabBar::new("quick-theme")
-                            .segmented()
-                            .xsmall()
-                            .children(t::THEMES)
-                            .selected_index(theme_ix)
-                            .on_click(move |ix: &usize, w, cx| {
-                                let i = *ix;
-                                let _ = s_theme.update(cx, |this, cx| {
-                                    this.pages.theme = i;
-                                    this.controller.configure(|p| {
-                                        p.theme = i;
-                                        p.palette = None;
-                                    });
-                                    theme::sync(&this.controller.preferences(), w, cx);
-                                    this.customizer.sync_from_active(w, cx);
-                                    cx.notify();
+                    .gap_1p5()
+                    .child(div().text_xs().text_color(muted).child(label))
+                    .child(control)
+            };
+            v_flex()
+                .w(rems(24.))
+                .p_3()
+                .gap_3()
+                .text_sm()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(t::QUICK_SETTINGS),
+                )
+                .child(group(
+                    t::THEME,
+                    TabBar::new("quick-theme")
+                        .segmented()
+                        .xsmall()
+                        .children(t::THEMES)
+                        .selected_index(theme_ix)
+                        .on_click(move |ix: &usize, w, cx| {
+                            let i = *ix;
+                            let _ = s_theme.update(cx, |this, cx| {
+                                this.pages.theme = i;
+                                this.controller.configure(|p| {
+                                    p.theme = i;
+                                    p.palette = None;
                                 });
-                            })
-                            .into_any_element(),
-                    ))
-                    .child(group(
-                        t::BACKDROP,
-                        TabBar::new("quick-backdrop")
-                            .segmented()
-                            .xsmall()
-                            .children(t::BACKDROPS)
-                            .selected_index(backdrop_ix)
-                            .on_click(move |ix: &usize, w, cx| {
-                                let i = *ix;
-                                let _ = s_backdrop.update(cx, |this, cx| {
-                                    this.pages.backdrop = i;
-                                    this.controller.configure(|p| p.backdrop = i);
-                                    theme::sync(&this.controller.preferences(), w, cx);
-                                    cx.notify();
+                                theme::sync(&this.controller.preferences(), w, cx);
+                                this.customizer.sync_from_active(w, cx);
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element(),
+                ))
+                .child(group(
+                    t::BACKDROP,
+                    TabBar::new("quick-backdrop")
+                        .segmented()
+                        .xsmall()
+                        .children(t::BACKDROPS)
+                        .selected_index(backdrop_ix)
+                        .on_click(move |ix: &usize, w, cx| {
+                            let i = *ix;
+                            let _ = s_backdrop.update(cx, |this, cx| {
+                                this.pages.backdrop = i;
+                                this.controller.configure(|p| p.backdrop = i);
+                                theme::sync(&this.controller.preferences(), w, cx);
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element(),
+                ))
+                .child(group(
+                    t::DENSITY,
+                    TabBar::new("quick-density")
+                        .segmented()
+                        .xsmall()
+                        .children(t::DENSITIES)
+                        .selected_index(density_ix)
+                        .on_click(move |ix: &usize, _, cx| {
+                            let i = *ix;
+                            let _ = s_density.update(cx, |this, cx| {
+                                this.pages.density = i;
+                                this.controller.configure(|p| p.density = i);
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element(),
+                ))
+                .child(group(
+                    t::OVERVIEW,
+                    TabBar::new("quick-overview")
+                        .segmented()
+                        .xsmall()
+                        .children(t::MODES)
+                        .selected_index(overview_ix)
+                        .on_click(move |ix: &usize, _, cx| {
+                            let i = *ix;
+                            let _ = s_overview.update(cx, |this, cx| {
+                                this.pages.overview = i;
+                                this.controller.configure(|p| p.overview = i);
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element(),
+                ))
+                .child(group(
+                    t::GLOBAL_RATE,
+                    TabBar::new("quick-speed")
+                        .segmented()
+                        .xsmall()
+                        .children(t::RATE_OPTIONS)
+                        .selected_index(speed_ix)
+                        .on_click(move |ix: &usize, _, cx| {
+                            let i = *ix;
+                            let _ = s_speed.update(cx, |this, cx| {
+                                let mut updated = *cx.global::<Limits>();
+                                let res = updated.change("speed", i, &this.controller, cx);
+                                if res.is_ok() {
+                                    cx.set_global(updated);
+                                }
+                                this.fault = res.err();
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element(),
+                ))
+                .child(
+                    div().pt_2().border_t_1().border_color(border).child(
+                        Button::new("quick-open-settings")
+                            .ghost()
+                            .small()
+                            .w_full()
+                            .label(t::OPEN_FULL_SETTINGS)
+                            .on_click(move |_, w, cx| {
+                                let _ = s_open.update(cx, |this, cx| {
+                                    this.pages.set_section(0);
+                                    this.navigate(2, w, cx);
                                 });
-                            })
-                            .into_any_element(),
-                    ))
-                    .child(group(
-                        t::DENSITY,
-                        TabBar::new("quick-density")
-                            .segmented()
-                            .xsmall()
-                            .children(t::DENSITIES)
-                            .selected_index(density_ix)
-                            .on_click(move |ix: &usize, _, cx| {
-                                let i = *ix;
-                                let _ = s_density.update(cx, |this, cx| {
-                                    this.pages.density = i;
-                                    this.controller.configure(|p| p.density = i);
-                                    cx.notify();
-                                });
-                            })
-                            .into_any_element(),
-                    ))
-                    .child(group(
-                        t::OVERVIEW,
-                        TabBar::new("quick-overview")
-                            .segmented()
-                            .xsmall()
-                            .children(t::MODES)
-                            .selected_index(overview_ix)
-                            .on_click(move |ix: &usize, _, cx| {
-                                let i = *ix;
-                                let _ = s_overview.update(cx, |this, cx| {
-                                    this.pages.overview = i;
-                                    this.controller.configure(|p| p.overview = i);
-                                    cx.notify();
-                                });
-                            })
-                            .into_any_element(),
-                    ))
-                    .child(group(
-                        t::GLOBAL_RATE,
-                        TabBar::new("quick-speed")
-                            .segmented()
-                            .xsmall()
-                            .children(t::RATE_OPTIONS)
-                            .selected_index(speed_ix)
-                            .on_click(move |ix: &usize, _, cx| {
-                                let i = *ix;
-                                let _ = s_speed.update(cx, |this, cx| {
-                                    let mut updated = *cx.global::<Limits>();
-                                    let res = updated.change("speed", i, &this.controller, cx);
-                                    if res.is_ok() {
-                                        cx.set_global(updated);
-                                    }
-                                    this.fault = res.err();
-                                    cx.notify();
-                                });
-                            })
-                            .into_any_element(),
-                    ))
-                    .child(
-                        div().pt_2().border_t_1().border_color(border).child(
-                            Button::new("quick-open-settings")
-                                .ghost()
-                                .small()
-                                .w_full()
-                                .label(t::OPEN_FULL_SETTINGS)
-                                .on_click(move |_, w, cx| {
-                                    let _ = s_open.update(cx, |this, cx| {
-                                        this.pages.set_section(0);
-                                        this.navigate(2, w, cx);
-                                    });
-                                }),
-                        ),
-                    )
-            })
+                            }),
+                    ),
+                )
+        })
     }
 
     pub(super) fn statistics_subbar(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -392,6 +415,7 @@ impl Shell {
     pub(super) fn statistics(&self, w: &Window, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let palette = *cx.global::<theme::Palette>();
+        let display_family = theme::display_font_family(cx);
         let muted = theme.muted_foreground;
         let series = self.effective_history(cx).range(self.pages.range);
         let narrow = w.viewport_size().width < px(960.);
@@ -421,10 +445,20 @@ impl Shell {
                             .child(t::CONCURRENCY_TITLE),
                     )
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(t::active_count(q.active_transfers)),
+                        kit::StatusPill::new(
+                            "stats-active-pill",
+                            if q.active_transfers > 0 {
+                                t::active_count(q.active_transfers)
+                            } else {
+                                t::QUEUE_IDLE.to_owned()
+                            },
+                        )
+                        .tone(if q.active_transfers > 0 {
+                            kit::Tone::Success
+                        } else {
+                            kit::Tone::Neutral
+                        })
+                        .pulse(q.active_transfers > 0),
                     ),
             )
             .child(
@@ -436,6 +470,7 @@ impl Shell {
                         (t::PER_TASK_AVERAGE, list::rate(per_task_avg)),
                     ]
                     .map(|(label, val)| {
+                        let df = display_family.clone();
                         v_flex()
                             .flex_1()
                             .min_w_0()
@@ -443,6 +478,7 @@ impl Shell {
                             .child(div().text_xs().text_color(muted).child(label))
                             .child(
                                 div()
+                                    .font_family(df)
                                     .text_lg()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(palette.hero_number)
@@ -547,31 +583,8 @@ impl Shell {
                     .flex_none()
                     .gap_3()
                     .children(series.readings().map(|(label, value)| {
-                        hero::whisper_card(cx)
-                            .flex_1()
-                            .min_w_0()
-                            .px_4()
-                            .py_3()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.secondary_foreground)
-                                    .child(label),
-                            )
-                            .child(
-                                div()
-                                    .text_2xl()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(if label == t::CURRENT_RATE && series.has_data() {
-                                        theme.chart_1
-                                    } else {
-                                        palette.hero_number
-                                    })
-                                    .truncate()
-                                    .child(value),
-                            )
+                        kit::MetricCard::new(label, value)
+                            .accent(label == t::CURRENT_RATE && series.has_data())
                     })),
             )
             .child(
@@ -664,7 +677,8 @@ impl Shell {
         cx.notify();
     }
 
-    fn choose_directory(&mut self, cx: &mut Context<Self>) {
+    fn choose_directory(&mut self, w: &Window, cx: &mut Context<Self>) {
+        let window = w.window_handle();
         let selection = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -678,9 +692,21 @@ impl Shell {
                     .filter(|p| p.is_absolute())
                     .and_then(|p| p.to_str())
             {
+                let chosen = path.to_owned();
                 let _ = this.update(cx, |this, cx| {
                     this.controller
-                        .configure(|p| p.directory = Some(path.to_owned()));
+                        .configure(|p| p.directory = Some(chosen.clone()));
+                    let placement = toast::ToastPlacement::from_index(this.pages.toast_placement);
+                    let _ = window.update(cx, |_, w, cx| {
+                        toast::push(
+                            w,
+                            cx,
+                            toast::ToastKind::Success,
+                            placement,
+                            t::TOAST_DIR_UPDATED_TITLE,
+                            chosen,
+                        );
+                    });
                     cx.notify();
                 });
             }
@@ -900,7 +926,7 @@ impl Shell {
                                         ),
                                     )
                                     .child(
-                                        row(t::REFRESH_RATE_LABEL, true).child(
+                                        row(t::REFRESH_RATE_LABEL, false).child(
                                             TabBar::new("refresh-rate")
                                                 .segmented()
                                                 .small()
@@ -912,6 +938,48 @@ impl Shell {
                                                         .configure(|p| p.refresh_ms = ms);
                                                     cx.notify();
                                                 })),
+                                        ),
+                                    )
+                                    .child(
+                                        row(t::TOAST_PLACEMENT, true).child(
+                                            h_flex()
+                                                .gap_2()
+                                                .child(
+                                                    TabBar::new("toast-placement")
+                                                        .segmented()
+                                                        .small()
+                                                        .children(t::TOAST_PLACEMENTS)
+                                                        .selected_index(self.pages.toast_placement)
+                                                        .on_click(cx.listener(
+                                                            |this, i: &usize, w, cx| {
+                                                                this.pages.toast_placement = *i;
+                                                                this.controller.configure(|p| {
+                                                                    p.toast_placement = *i
+                                                                });
+                                                                theme::sync(
+                                                                    &this.controller.preferences(),
+                                                                    w,
+                                                                    cx,
+                                                                );
+                                                                cx.notify();
+                                                            },
+                                                        )),
+                                                )
+                                                .child(
+                                                    Button::new("test-toast")
+                                                        .outline()
+                                                        .small()
+                                                        .label(t::TEST_TOAST)
+                                                        .on_click(cx.listener(|this, _, w, cx| {
+                                                            this.notify_toast(
+                                                                w,
+                                                                cx,
+                                                                toast::ToastKind::Info,
+                                                                t::TEST_TOAST_TITLE,
+                                                                t::TEST_TOAST_BODY,
+                                                            );
+                                                        })),
+                                                ),
                                         ),
                                     ),
                             )
@@ -1010,12 +1078,13 @@ impl Shell {
                                                             .flex_1()
                                                             .min_w_0()
                                                             .font_family(mono_family.clone())
-                                                            .child(
+                                                            .child(kit::styled_input(
                                                                 Input::new(
                                                                     &self.customizer.code_input,
                                                                 )
                                                                 .small(),
-                                                            ),
+                                                                cx,
+                                                            )),
                                                     )
                                                     .child(
                                                         Button::new("apply-share-code")
@@ -1034,15 +1103,22 @@ impl Shell {
                                                             .small()
                                                             .label(t::COPY_CODE)
                                                             .on_click(cx.listener(
-                                                                |_, _, _, cx| {
+                                                                |this, _, w, cx| {
                                                                     let code = cx
                                                                         .global::<theme::Palette>()
                                                                         .seeds
                                                                         .encode_code();
                                                                     cx.write_to_clipboard(
                                                                         ClipboardItem::new_string(
-                                                                            code,
+                                                                            code.clone(),
                                                                         ),
+                                                                    );
+                                                                    this.notify_toast(
+                                                                        w,
+                                                                        cx,
+                                                                        toast::ToastKind::Success,
+                                                                        t::TOAST_COPIED_CODE_TITLE,
+                                                                        code,
                                                                     );
                                                                 },
                                                             )),
@@ -1105,9 +1181,9 @@ impl Shell {
                                                                     .small()
                                                                     .label(t::BROWSE)
                                                                     .on_click(cx.listener(
-                                                                        |this, _, _, cx| {
+                                                                        |this, _, w, cx| {
                                                                             this.choose_directory(
-                                                                                cx,
+                                                                                w, cx,
                                                                             )
                                                                         },
                                                                     )),
@@ -1206,14 +1282,20 @@ impl Shell {
                                                         cx.notify();
                                                     })),
                                             )
-                                            .when(!message.is_empty(), |row| {
-                                                row.child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(muted)
-                                                        .child(message),
-                                                )
+                                            .when(status == Release::Checking, |row| {
+                                                row.child(kit::ShimmerHint::new(t::CHECKING))
                                             })
+                                            .when(
+                                                status != Release::Checking && !message.is_empty(),
+                                                |row| {
+                                                    row.child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(muted)
+                                                            .child(message),
+                                                    )
+                                                },
+                                            )
                                             .when_some(
                                                 release_link("settings-release-link", status),
                                                 |row, link| row.child(link),

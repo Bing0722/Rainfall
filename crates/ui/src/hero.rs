@@ -1,7 +1,7 @@
 //! Whisper-Surface card container and dual-card Hero & Live Velocity Band.
 
 use super::{
-    Glyph, Icon, Shell, copy as t,
+    Glyph, Icon, Shell, copy as t, kit,
     list::{self, QueueSummary, StatusFilter},
     pages, theme,
 };
@@ -47,14 +47,9 @@ pub(super) fn ribbon_weights(q: &QueueSummary) -> Vec<(RibbonSegment, f32)> {
         .collect()
 }
 
-/// Whisper-Surface hairline card (`docs/08` §1 & §2.2: subtle fill, 1px border, zero shadow).
+/// 统一材质解耦卡片外壳（委托至 `kit::surface_card`，随材质自动切换微浮层 / 亚克力 / 液态玻璃效果）。
 pub(super) fn whisper_card(cx: &App) -> Div {
-    let palette = cx.global::<theme::Palette>();
-    v_flex()
-        .bg(palette.card_bg)
-        .border_1()
-        .border_color(palette.card_border)
-        .rounded_xl()
+    kit::surface_card(cx)
 }
 
 impl Shell {
@@ -91,6 +86,7 @@ impl Shell {
     fn render_transfer_overview_card(&self, q: &QueueSummary, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         let palette = *cx.global::<theme::Palette>();
+        let display_family = theme::display_font_family(cx);
         let active = q.active_transfers > 0;
         let figure = if q.known_total_bytes > 0 {
             format!(
@@ -137,24 +133,20 @@ impl Shell {
                             .child(t::HERO_OVERVIEW),
                     )
                     .child(
-                        h_flex()
-                            .gap_1p5()
-                            .text_xs()
-                            .text_color(if active {
-                                theme.success
-                            } else {
-                                theme.muted_foreground
-                            })
-                            .child(div().size_1p5().rounded_full().bg(if active {
-                                palette.live_dot
-                            } else {
-                                theme.muted_foreground
-                            }))
-                            .child(if active {
+                        kit::StatusPill::new(
+                            "hero-active-pill",
+                            if active {
                                 t::active_count(q.active_transfers)
                             } else {
                                 t::QUEUE_IDLE.to_owned()
-                            }),
+                            },
+                        )
+                        .tone(if active {
+                            kit::Tone::Success
+                        } else {
+                            kit::Tone::Neutral
+                        })
+                        .pulse(active),
                     ),
             )
             .child(
@@ -163,7 +155,9 @@ impl Shell {
                     .items_baseline()
                     .child(
                         div()
+                            .font_family(display_family)
                             .text_2xl()
+                            .line_height(rems(1.1))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.hero_number)
                             .truncate()
@@ -242,6 +236,7 @@ impl Shell {
     fn render_live_velocity_card(&self, q: &QueueSummary, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         let palette = *cx.global::<theme::Palette>();
+        let display_family = theme::display_font_family(cx);
         let history = self.effective_history(cx);
         let series = history.recent();
         let show_peak = self.pages.show_peak_velocity();
@@ -312,7 +307,9 @@ impl Shell {
                             }))
                             .child(
                                 div()
+                                    .font_family(display_family)
                                     .text_2xl()
+                                    .line_height(rems(1.1))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(palette.hero_number)
                                     .child(primary_rate),

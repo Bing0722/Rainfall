@@ -9,7 +9,25 @@ pub const SCOPE: &str = "更改立即生效并自动保存。";
 pub const THEME: &str = "主题";
 pub const THEMES: [&str; 4] = ["跟随系统", "素瓷浅色", "曜石暗色", "经典岩青"];
 pub const BACKDROP: &str = "窗口材质";
-pub const BACKDROPS: [&str; 3] = ["纯色", "云母", "深云母"];
+pub const BACKDROPS: [&str; 5] = ["纯色", "云母", "深云母", "亚克力", "液态玻璃"];
+pub const TOAST_PLACEMENT: &str = "通知位置";
+pub const TOAST_PLACEMENTS: [&str; 6] = ["左上", "顶中", "右上", "左下", "底中", "右下"];
+pub const TEST_TOAST: &str = "示例通知";
+pub const TEST_TOAST_TITLE: &str = "应用内通知预览";
+pub const TEST_TOAST_BODY: &str =
+    "浮层自动适配当前材质与高可读磨砂浓度，覆盖于任务表之上依然清晰。";
+pub const TOAST_COPIED_URL_TITLE: &str = "已复制下载链接";
+pub const TOAST_COPIED_CODE_TITLE: &str = "已复制主题短码";
+pub const TOAST_APPLIED_CODE_TITLE: &str = "已应用主题短码";
+pub const TOAST_RESET_PALETTE_TITLE: &str = "已恢复预设色板";
+pub const TOAST_ADDED_TITLE: &str = "已添加下载任务";
+pub const TOAST_COMPLETED_TITLE: &str = "下载完成";
+pub const TOAST_FAILED_TITLE: &str = "下载中断";
+pub const TOAST_CLEARED_TITLE: &str = "已清理完成记录";
+pub const TOAST_DIR_UPDATED_TITLE: &str = "默认下载目录已更新";
+pub fn cleared_count(n: usize) -> String {
+    format!("已移除 {n} 条已完成记录，本地文件保留在磁盘上。")
+}
 pub const QUICK_SETTINGS: &str = "外观与限速速调";
 pub const OPEN_FULL_SETTINGS: &str = "打开完整设置…";
 pub const DENSITY: &str = "表格密度";

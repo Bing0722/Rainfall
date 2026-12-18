@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [0.6.54] - 2026-12-18
+
+- feat(ui): 接入材质卡片、柔化输入框、高可读浮层、优化字体与 Toast 通知
+
+变更文件：新增 0、修改 11、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/draft.rs`
+- 修改 `crates/ui/src/hero.rs`
+- 修改 `crates/ui/src/inspector.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/pages.rs`
+
 ## [0.6.53] - 2026-12-18
 
 - feat(ui): 优化 gpui-kit 速率面积曲线为自然样条与垂直渐变填充

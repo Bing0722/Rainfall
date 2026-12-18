@@ -337,6 +337,18 @@ impl Shell {
         }
     }
 
+    pub(crate) fn notify_toast(
+        &self,
+        w: &mut Window,
+        cx: &mut App,
+        kind: toast::ToastKind,
+        title: impl Into<SharedString>,
+        message: impl Into<SharedString>,
+    ) {
+        let placement = toast::ToastPlacement::from_index(self.pages.toast_placement);
+        toast::push(w, cx, kind, placement, title, message);
+    }
+
     pub(crate) fn is_refresh_frozen(&self) -> bool {
         self.refresh_paused || self.ctrl_frozen
     }
@@ -439,13 +451,22 @@ impl Shell {
                         .justify_end()
                         .gap_1p5()
                         .child(
-                            div().w_48().min_w_0().child(
+                            div().w_48().min_w_0().child(kit::styled_input(
                                 Input::new(&self.search)
                                     .xsmall()
                                     .cleanable(true)
                                     .prefix(Icon::new(Glyph::Search).xsmall().text_color(muted))
-                                    .suffix(div().text_xs().text_color(muted).child("Ctrl+F")),
-                            ),
+                                    .suffix(
+                                        div()
+                                            .px_1()
+                                            .rounded_sm()
+                                            .bg(theme.muted.opacity(0.60))
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child("Ctrl+F"),
+                                    ),
+                                cx,
+                            )),
                         )
                         .child(self.quick_appearance_popover(cx)),
                 ),
@@ -532,13 +553,16 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let q = self.table.read(cx).delegate().list.queue_summary();
         v_flex()
+            .relative()
             .size_full()
             .key_context("Rainfall")
             .track_focus(&self.focus)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .font_features(theme::tabular())
-            .text_sm()
+            .font(theme::ui_font(cx))
+            .text_base()
+            .line_height(rems(1.4))
+            .children(kit::ambient_backdrop(cx))
             .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, w, cx| {
                 let hold_ctrl = event.modifiers.control
                     && !event.modifiers.alt
@@ -554,9 +578,16 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &FocusDownloads, w, cx| this.focus_downloads(w, cx)))
             .on_action(cx.listener(|this, _: &PauseVisible, w, cx| this.batch(true, w, cx)))
             .on_action(cx.listener(|this, _: &ResumeVisible, w, cx| this.batch(false, w, cx)))
-            .on_action(cx.listener(|this, _: &CopyAddress, _, cx| {
+            .on_action(cx.listener(|this, _: &CopyAddress, w, cx| {
                 if let Some(row) = this.selected(cx) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(row.url().to_owned()))
+                    cx.write_to_clipboard(ClipboardItem::new_string(row.url().to_owned()));
+                    this.notify_toast(
+                        w,
+                        cx,
+                        toast::ToastKind::Success,
+                        t::TOAST_COPIED_URL_TITLE,
+                        row.name().to_owned(),
+                    );
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenFile, w, cx| {

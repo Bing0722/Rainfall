@@ -7,7 +7,7 @@
 
 use super::{
     ClipboardItem, Details, Glyph, Icon, Row, Shell, TaskState, command::RowAvailability,
-    copy as t, downloads, list, theme,
+    copy as t, downloads, kit, list, theme, toast::ToastKind,
 };
 use gpui_kit::{
     Animation, AnimationExt as _, App, Context, Focusable as _, FontWeight,
@@ -114,26 +114,35 @@ impl Shell {
     pub(super) fn render_inspector_drawer(&self, id: i64, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let palette = *cx.global::<theme::Palette>();
+        let overlay_recipe = palette.surface(theme::SurfaceTier::Overlay);
         let border = theme.border;
         let muted = theme.muted_foreground;
         let row_opt = self.table.read(cx).delegate().list.by_id(id).cloned();
 
-        let drawer = v_flex()
-            .id("task-inspector-drawer")
-            .occlude()
-            .absolute()
-            .top_0()
-            .right_5()
-            .bottom_3()
-            .w(rems(26.))
-            .max_w(rems(30.))
-            .bg(theme.popover)
-            .text_color(theme.popover_foreground)
-            .border_1()
-            .border_color(palette.line_strong)
-            .rounded_xl()
-            .shadow_xl()
-            .overflow_hidden();
+        let drawer = kit::apply_overlay_surface(
+            v_flex()
+                .id("task-inspector-drawer")
+                .occlude()
+                .absolute()
+                .top_0()
+                .right_5()
+                .bottom_3()
+                .w(rems(26.))
+                .max_w(rems(30.))
+                .overflow_hidden(),
+            cx,
+        )
+        .when_some(overlay_recipe.top_specular, |panel, spec| {
+            panel.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_4()
+                    .right_4()
+                    .h(px(1.))
+                    .bg(spec),
+            )
+        });
 
         let Some(row) = row_opt else {
             return drawer
@@ -185,7 +194,24 @@ impl Shell {
             .unwrap_or(row.path())
             .to_owned();
         let raw_url = row.url().to_owned();
+        let row_name = row.name().to_owned();
         let display_url = redact_url(&raw_url);
+        let (status_tone, status_icon) =
+            if row.error().is_some() || row.local() != LocalFile::Normal {
+                (kit::Tone::Danger, Glyph::CircleAlert)
+            } else {
+                match row.state() {
+                    TaskState::Completed => (kit::Tone::Success, Glyph::Check),
+                    TaskState::Downloading => (kit::Tone::Info, Glyph::ArrowDown),
+                    TaskState::Probing => (kit::Tone::Info, Glyph::Search),
+                    TaskState::WaitingRetry => (kit::Tone::Warning, Glyph::RotateCw),
+                    TaskState::Queued => (kit::Tone::Warning, Glyph::Clock),
+                    TaskState::Verifying => (kit::Tone::Accent, Glyph::Shield),
+                    TaskState::Pausing | TaskState::Paused => (kit::Tone::Neutral, Glyph::Pause),
+                    TaskState::Failed => (kit::Tone::Danger, Glyph::CircleAlert),
+                    TaskState::Canceled => (kit::Tone::Neutral, Glyph::X),
+                }
+            };
         let local_text = match row.local() {
             LocalFile::Normal => t::LOCAL_NORMAL,
             _ => status_label,
@@ -272,22 +298,15 @@ impl Shell {
                                             .child(row.name().to_owned()),
                                     )
                                     .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(
-                                                if row.error().is_some()
-                                                    || row.local() != LocalFile::Normal
-                                                {
-                                                    theme.danger
-                                                } else if row.state() == TaskState::Completed {
-                                                    theme.success
-                                                } else if row.state() == TaskState::Downloading {
-                                                    theme.info
-                                                } else {
-                                                    muted
-                                                },
+                                        h_flex().pt_0p5().child(
+                                            kit::StatusPill::new(
+                                                ("insp-status-pill", id as u64),
+                                                status_label,
                                             )
-                                            .child(status_label),
+                                            .tone(status_tone)
+                                            .icon(status_icon)
+                                            .pulse(row.state() == TaskState::Downloading),
+                                        ),
                                     ),
                             ),
                     )
@@ -314,48 +333,36 @@ impl Shell {
                         .py_3()
                         .gap_3p5()
                         .when_some(row.error(), |body, code| {
-                            body.child(
-                                v_flex()
-                                    .gap_2()
-                                    .p_2p5()
-                                    .rounded_lg()
-                                    .border_1()
-                                    .border_color(theme.danger)
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(theme.danger)
-                                            .child(t::failure(code)),
+                            let banner = kit::StatusBanner::new(
+                                kit::Tone::Danger,
+                                Glyph::CircleAlert,
+                                t::failure(code),
+                            );
+                            let banner =
+                                if avail.resume {
+                                    banner.action(
+                                        Button::new("inspector-recover")
+                                            .outline()
+                                            .xsmall()
+                                            .icon(Icon::new(Glyph::Play))
+                                            .label(avail.resume_label)
+                                            .on_click(cx.listener(|this, _, w, cx| {
+                                                this.command(false, w, cx)
+                                            })),
                                     )
-                                    .when(avail.resume, |card| {
-                                        card.child(
-                                            h_flex().child(
-                                                Button::new("inspector-recover")
-                                                    .outline()
-                                                    .xsmall()
-                                                    .icon(Icon::new(Glyph::Play))
-                                                    .label(avail.resume_label)
-                                                    .on_click(cx.listener(|this, _, w, cx| {
-                                                        this.command(false, w, cx)
-                                                    })),
-                                            ),
-                                        )
-                                    }),
-                            )
+                                } else {
+                                    banner
+                                };
+                            body.child(banner)
                         })
                         .when(
                             row.state() == TaskState::Downloading && !row.resumable(),
                             |body| {
-                                body.child(
-                                    div()
-                                        .p_2()
-                                        .rounded_md()
-                                        .border_1()
-                                        .border_color(theme.warning)
-                                        .text_xs()
-                                        .text_color(theme.warning)
-                                        .child(t::NON_RESUMABLE),
-                                )
+                                body.child(kit::StatusBanner::new(
+                                    kit::Tone::Warning,
+                                    Glyph::Info,
+                                    t::NON_RESUMABLE,
+                                ))
                             },
                         )
                         .child(
@@ -540,11 +547,18 @@ impl Shell {
                                     .xsmall()
                                     .disabled(!avail.copy_url)
                                     .label(t::COPY_URL)
-                                    .on_click(move |_, _, cx| {
+                                    .on_click(cx.listener(move |this, _, w, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(
                                             raw_url.clone(),
-                                        ))
-                                    }),
+                                        ));
+                                        this.notify_toast(
+                                            w,
+                                            cx,
+                                            ToastKind::Success,
+                                            t::TOAST_COPIED_URL_TITLE,
+                                            row_name.clone(),
+                                        );
+                                    })),
                             )
                             .child(
                                 Button::new("insp-remove")
