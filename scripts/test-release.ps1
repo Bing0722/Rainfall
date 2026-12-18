@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $parent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $name = 'rainfall-release-test-' + [guid]::NewGuid().ToString('N')
 $root = Join-Path $parent $name
@@ -41,6 +41,20 @@ try {
     Check-Exit 0 'version policy'
     if ((Get-Content VERSION -Raw).Trim() -ne $case.Version) { throw 'unexpected version tier' }
   }
+  # 多次升版后再提交一次说明，发布点仍须选推送末端。
+  git commit --allow-empty -qm 'docs: final notes'
+  Check-Exit 0 'fixture tip'
+  $plan = @(pwsh -NoProfile -File scripts/release-plan.ps1 -Before HEAD~6 -After HEAD)
+  Check-Exit 0 'multi-commit push'
+  if ($plan.Count -ne 1 -or $plan[0] -ne '1.0.0') { throw 'expected only the final version' }
+  $plan = @(pwsh -NoProfile -File scripts/release-plan.ps1 -Before HEAD~1 -After HEAD)
+  Check-Exit 0 'unchanged push'
+  if ($plan.Count) { throw 'unchanged push must not publish' }
+  git tag v1.0.0 HEAD~1
+  Check-Exit 0 'fixture tag'
+  pwsh -NoProfile -Command 'try { ./scripts/release-plan.ps1 -Before HEAD~2 -After HEAD } catch { if ($_.Exception.Message -like ''*belongs to another commit*'') { exit 0 }; throw }; exit 1'
+  Check-Exit 0 'tag must point at push tip'
+  Write-Host 'PASS: only publish the upgraded push tip'
   Set-Content extra.txt 'staged'
   git add extra.txt
   $before = Get-Content VERSION -Raw

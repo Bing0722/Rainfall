@@ -11,7 +11,7 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
-      versions: ${{ steps.plan.outputs.versions }}
+      version: ${{ steps.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -22,27 +22,22 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
         run: |
-          $versions = @(./scripts/release-plan.ps1 -Before $env:BEFORE -After $env:GITHUB_SHA)
-          "versions=$(ConvertTo-Json -InputObject $versions -Compress)" >> $env:GITHUB_OUTPUT
+          $version = ./scripts/release-plan.ps1 -Before $env:BEFORE -After $env:GITHUB_SHA
+          "version=$version" >> $env:GITHUB_OUTPUT
 
   release:
     needs: plan
-    if: needs.plan.outputs.versions != '[]'
+    if: needs.plan.outputs.version != ''
     runs-on: windows-2025
     permissions:
       contents: write
-    strategy:
-      max-parallel: 1
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.versions) }}
     env:
-      VERSION: ${{ matrix.version }}
-      COMMIT: ${{ matrix.sha }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ matrix.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/cache@v4
         with:

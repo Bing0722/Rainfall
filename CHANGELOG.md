@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+## [0.6.55] - 2026-12-18
+
+- ci(release): 每次推送仅发布最终升级版本
+
+变更文件：新增 0、修改 10、删除 0
+
+- 修改 `.github/workflows/release.yml`
+- 修改 `AGENTS.md`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `"docs/06-\345\267\245\347\250\213\344\270\216\344\272\244\344\273\230.md"`
+- 修改 `"docs/07-\350\256\276\350\256\241\345\206\263\347\255\226.md"`
+- 修改 `scripts/release-plan.ps1`
+- 修改 `scripts/test-release.ps1`
+
 ## [0.6.54] - 2026-12-18
 
 - feat(ui): 接入材质卡片、柔化输入框、高可读浮层、优化字体与 Toast 通知

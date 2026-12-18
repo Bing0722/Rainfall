@@ -6,23 +6,18 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
-# 仅沿主线比较，避免把合并进来的开发分支中间版本再次发布。
-if ($Before -eq ('0' * 40)) {
-    # 新建分支没有基线，不能把整个历史当成本次发布。
-    $Before = git rev-parse "$After^"
-}
+# 只比较推送两端。新建分支没有旧版本，不能据此推断发生了升版。
+if ($Before -eq ('0' * 40)) { return }
 $previous = (git show "${Before}:VERSION" | Out-String).Trim()
-foreach ($sha in (git rev-list --first-parent --reverse "$Before..$After" -- VERSION)) {
-    $version = (git show "${sha}:VERSION" | Out-String).Trim()
-    if ($version -ceq $previous) { continue }
-    if ($version.Contains('+') -or [semver]$version -le [semver]$previous) {
-        throw "Expected a version increase at $sha ($previous -> $version)"
-    }
-    $previous = $version
-    $tag = "v$version"
-    $target = git tag --list $tag
-    if ($target -and (git rev-parse "$tag^{commit}") -ne $sha) {
-        throw "Tag $tag belongs to another commit"
-    }
-    [pscustomobject]@{ sha = $sha; version = $version }
+$version = (git show "${After}:VERSION" | Out-String).Trim()
+if ($version -ceq $previous) { return }
+if ($version.Contains('+') -or [semver]$version -le [semver]$previous) {
+    throw "Expected a version increase at $After ($previous -> $version)"
 }
+
+# 标签必须指向推送末端，不能复用中间提交上的同名标签。
+$tag = "v$version"
+if ((git tag --list $tag) -and (git rev-parse "$tag^{commit}") -ne (git rev-parse $After)) {
+    throw "Tag $tag belongs to another commit"
+}
+$version

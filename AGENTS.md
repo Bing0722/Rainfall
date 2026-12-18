@@ -328,7 +328,7 @@ version.workspace = true    # 各 crate 一律这样写，不要各自硬编码�
 - 标题**必须**是 Conventional Commits 形式：`<type>(<scope>): <中文说明>`，type ∈ feat/fix/docs/refactor/perf/test/build/ci/style/chore/revert。标题写清动作与结果，不写"更新代码"。
 - `-Bump` 省略时为 `auto`，固定升级 `patch`，包括 `feat` 与带 `!` 的提交；大更新须显式指定 `-Bump minor`，稳定版发布须显式指定 `-Bump major`。
 - 正文由脚本按暂存内容生成（新增/修改/删除的文件），不需要手工维护。
-- **本地默认不打标签**：推送到 `main` 后，GitHub Actions 为每个升版提交自动打标签并发布轻量版（ADR-028）。无需手动指定 `-Tag`。
+- **本地默认不打标签**：推送到 `main` 时，若最终版本高于推送前的版本，GitHub Actions 只为最终提交打标签并发布一次轻量版，跳过中间版本（ADR-030）。无需手动指定 `-Tag`。
 - 默认不推送；需要推送时加 `-Push`（远程必须已配置）。带 `-Tag` 时标签一并推送。
 - 参数：`-Tag` 打 `vX.Y.Z` 注释标签；`-Path <路径>` 只提交指定路径（`VERSION` 与 `Cargo.toml` 始终随本次提交）；`-SkipChecks` 跳过 `cargo fmt --check`；`-AllowEmpty` 允许空提交；`-DryRun` 只打印计划。
 
