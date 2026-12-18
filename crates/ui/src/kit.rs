@@ -6,19 +6,24 @@
 //! - [`styled_input`]：统一柔化 `Input` 底色与发丝边，消除外框突兀感
 //! - [`StatusPill`] / [`MetricCard`] / [`StatusBanner`] / [`ShimmerHint`]：基于 `gpui-kit` 原生原语组合而成的业务呈现件
 
-use crate::theme::{self, Palette, SurfaceTier};
+use crate::{
+    copy as t,
+    theme::{self, Palette, SurfaceTier},
+};
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Div, ElementId, FontWeight, Hsla, IntoElement,
-    ParentElement as _, RenderOnce, SharedString, Styled as _, Window,
+    Anchor, Animation, AnimationExt as _, AnyElement, App, Div, ElementId, FontWeight, Hsla,
+    IntoElement, ParentElement as _, RenderOnce, SharedString, StyleRefinement, Styled as _,
+    Window,
     assets::IconName as Glyph,
     component::{
-        ActiveTheme as _, Icon, Sizable as _, h_flex, input::Input, shimmer::ShimmerText, tag::Tag,
-        v_flex,
+        ActiveTheme as _, Icon, Sizable as _, h_flex, hover_card::HoverCard, input::Input,
+        shimmer::ShimmerText, tag::Tag, v_flex,
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, rems,
 };
+use rainfall_app::{RouteOverride, RouteTrace, RouteTransport};
 use std::time::Duration;
 
 /// 语义色调（严格与用户自定义 `accent` 解耦，状态色永远跟随语义）。
@@ -369,5 +374,366 @@ impl RenderOnce for ShimmerHint {
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.muted_foreground)
+    }
+}
+
+/// 脱敏提取 URL 中的 `host[:port]`，严禁暴露用户名、密码或查询参数（ADR-031）。
+pub(crate) fn extract_host(raw: &str) -> Option<String> {
+    let (_, rest) = raw.trim().split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, right)| right);
+    (!host_port.is_empty()).then(|| host_port.to_owned())
+}
+
+/// 路线徽章的视觉语义分类（同时提供图标、文字与色调，绝不仅靠颜色区分状态）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RouteVisual {
+    tone: Tone,
+    icon: Glyph,
+    badge_label: &'static str,
+    card_title: &'static str,
+}
+
+fn classify_route(trace: &RouteTrace) -> RouteVisual {
+    match (
+        trace.uses_mirror(),
+        trace.mirror_fallback,
+        trace.uses_proxy(),
+    ) {
+        (true, _, false) => RouteVisual {
+            tone: Tone::Accent,
+            icon: Glyph::Sparkles,
+            badge_label: t::ROUTE_MIRROR_DIRECT,
+            card_title: t::ROUTE_TITLE_MIRROR_DIRECT,
+        },
+        (true, _, true) => RouteVisual {
+            tone: Tone::Info,
+            icon: Glyph::Sparkles,
+            badge_label: t::ROUTE_MIRROR_PROXY,
+            card_title: t::ROUTE_TITLE_MIRROR_PROXY,
+        },
+        (false, true, true) => RouteVisual {
+            tone: Tone::Warning,
+            icon: Glyph::Waypoints,
+            badge_label: t::ROUTE_FALLBACK_PROXY,
+            card_title: t::ROUTE_TITLE_FALLBACK_PROXY,
+        },
+        (false, true, false) => RouteVisual {
+            tone: Tone::Warning,
+            icon: Glyph::Zap,
+            badge_label: t::ROUTE_FALLBACK_DIRECT,
+            card_title: t::ROUTE_TITLE_FALLBACK_DIRECT,
+        },
+        (false, false, false) => RouteVisual {
+            tone: Tone::Success,
+            icon: Glyph::Zap,
+            badge_label: t::ROUTE_DIRECT,
+            card_title: t::ROUTE_TITLE_DIRECT,
+        },
+        (false, false, true) => RouteVisual {
+            tone: Tone::Info,
+            icon: Glyph::Globe,
+            badge_label: t::ROUTE_PROXY,
+            card_title: t::ROUTE_TITLE_PROXY,
+        },
+    }
+}
+
+fn transport_label(transport: RouteTransport) -> &'static str {
+    match transport {
+        RouteTransport::Direct => t::ROUTE_TRANSPORT_DIRECT,
+        RouteTransport::SystemProxy => t::ROUTE_TRANSPORT_SYSTEM,
+        RouteTransport::ManualProxy => t::ROUTE_TRANSPORT_MANUAL,
+    }
+}
+
+/// 下载路线角标与高可读磨砂悬停预览卡（ADR-031）。
+///
+/// - 触发器为紧凑图标+短文案胶囊（直连 / 代理 / 镜像·直连 / 镜像·代理 / 回退），
+///   放在表格文件名列时不挤压主标题，也不吞噬行选择点击；
+/// - 悬停 180 ms 后展开 `SurfaceTier::Elevated` 高密度磨砂 `HoverCard`，
+///   完整展示出口方式、脱敏代理端点、镜像名称、原始与实际主机、命中规则与回退状态。
+#[derive(IntoElement)]
+pub struct RouteBadge {
+    id: ElementId,
+    trace: RouteTrace,
+    origin_url: Option<SharedString>,
+    override_mode: RouteOverride,
+    predicted: bool,
+    compact: bool,
+    anchor: Anchor,
+}
+
+impl RouteBadge {
+    pub fn new(id: impl Into<ElementId>, trace: RouteTrace) -> Self {
+        Self {
+            id: id.into(),
+            trace,
+            origin_url: None,
+            override_mode: RouteOverride::Auto,
+            predicted: false,
+            compact: true,
+            anchor: Anchor::TopLeft,
+        }
+    }
+
+    pub fn origin_url(mut self, url: impl Into<SharedString>) -> Self {
+        self.origin_url = Some(url.into());
+        self
+    }
+
+    pub fn override_mode(mut self, mode: RouteOverride) -> Self {
+        self.override_mode = mode;
+        self
+    }
+
+    pub fn predicted(mut self, predicted: bool) -> Self {
+        self.predicted = predicted;
+        self
+    }
+
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
+    }
+
+    pub fn anchor(mut self, anchor: Anchor) -> Self {
+        self.anchor = anchor;
+        self
+    }
+}
+
+impl RenderOnce for RouteBadge {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let visual = classify_route(&self.trace);
+        let (fg, bg) = tone_colors(visual.tone, cx);
+        let border_color = if self.predicted {
+            fg.opacity(0.20)
+        } else {
+            fg.opacity(0.32)
+        };
+        let pill_bg = if self.predicted { bg.opacity(0.72) } else { bg };
+
+        let pill = Tag::custom(pill_bg, fg, border_color)
+            .when(self.compact, |tag| tag.xsmall().px_1p5())
+            .when(!self.compact, |tag| tag.small().px_2())
+            .rounded_full()
+            .font_weight(FontWeight::MEDIUM)
+            .child(
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .child(Icon::new(visual.icon).xsmall().text_color(fg))
+                    .child(visual.badge_label),
+            );
+
+        let trace = self.trace;
+        let origin_host = self.origin_url.as_deref().and_then(extract_host);
+        let override_mode = self.override_mode;
+        let predicted = self.predicted;
+
+        apply_elevated_surface(
+            HoverCard::new(self.id)
+                .anchor(self.anchor)
+                .open_delay(Duration::from_millis(180))
+                .close_delay(Duration::from_millis(150))
+                // 固定触发容器不参与压缩，防止列表单元格宽度变化时角标被压扁。
+                .trigger_style(StyleRefinement::default().flex_none())
+                .trigger(pill),
+            cx,
+        )
+        .content(move |_, _, cx| {
+            let theme = cx.theme();
+            let mono_family = theme.mono_font_family.clone();
+            let muted = theme.muted_foreground;
+            let row_border = theme.table_row_border;
+            let (accent_fg, _) = tone_colors(visual.tone, cx);
+            let (warn_fg, warn_bg) = tone_colors(Tone::Warning, cx);
+            let (tag_fg, tag_bg) = tone_colors(
+                if predicted {
+                    Tone::Neutral
+                } else {
+                    Tone::Success
+                },
+                cx,
+            );
+            let show_effective = trace.effective_host.as_ref().is_some_and(|eff| {
+                trace.uses_mirror() || origin_host.as_deref() != Some(eff.as_str())
+            });
+            let proxy_endpoint = trace
+                .uses_proxy()
+                .then(|| trace.proxy_endpoint.clone())
+                .flatten();
+
+            let kv_row = move |label: &'static str, value: String, mono: bool| {
+                let mf = mono_family.clone();
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .items_start()
+                    .justify_between()
+                    .text_xs()
+                    .child(div().flex_none().text_color(muted).child(label))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_right()
+                            .text_color(theme.foreground)
+                            .when(mono, |el| el.font_family(mf))
+                            .truncate()
+                            .child(value),
+                    )
+            };
+
+            v_flex()
+                .w(rems(20.))
+                .p_3()
+                .gap_2()
+                .text_xs()
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .min_w_0()
+                                .gap_1p5()
+                                .items_center()
+                                .child(Icon::new(visual.icon).small().text_color(accent_fg))
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.foreground)
+                                        .truncate()
+                                        .child(visual.card_title),
+                                ),
+                        )
+                        .child(
+                            Tag::custom(tag_bg, tag_fg, tag_fg.opacity(0.24))
+                                .xsmall()
+                                .rounded_full()
+                                .px_1p5()
+                                .child(if predicted {
+                                    t::ROUTE_PREDICTED_TAG
+                                } else {
+                                    t::ROUTE_OBSERVED_TAG
+                                }),
+                        ),
+                )
+                .when(trace.mirror_fallback, |card| {
+                    card.child(
+                        h_flex()
+                            .gap_1p5()
+                            .items_start()
+                            .px_2()
+                            .py_1p5()
+                            .rounded_md()
+                            .bg(warn_bg)
+                            .border_1()
+                            .border_color(warn_fg.opacity(0.28))
+                            .text_color(warn_fg)
+                            .child(div().pt_0p5().child(Icon::new(Glyph::Info).xsmall()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(t::ROUTE_MIRROR_FALLBACK_NOTE),
+                            ),
+                    )
+                })
+                .child(
+                    v_flex()
+                        .gap_1p5()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(row_border)
+                        .child(kv_row(
+                            t::ROUTE_TRANSPORT,
+                            transport_label(trace.transport).to_owned(),
+                            false,
+                        ))
+                        .when_some(proxy_endpoint, |rows, ep| {
+                            rows.child(kv_row(t::ROUTE_PROXY_ENDPOINT, ep, true))
+                        })
+                        .when_some(trace.mirror_name.clone(), |rows, mirror| {
+                            rows.child(kv_row(t::ROUTE_MIRROR_SOURCE, mirror, false))
+                        })
+                        .when_some(origin_host.clone(), |rows, host| {
+                            rows.child(kv_row(t::ROUTE_ORIGIN_HOST, host, true))
+                        })
+                        .when(show_effective, |rows| {
+                            rows.when_some(trace.effective_host.clone(), |r, host| {
+                                r.child(kv_row(t::ROUTE_EFFECTIVE_HOST, host, true))
+                            })
+                        })
+                        .when(!trace.reason.is_empty(), |rows| {
+                            rows.child(kv_row(t::ROUTE_MATCH_REASON, trace.reason.clone(), false))
+                        })
+                        .when(override_mode != RouteOverride::Auto, |rows| {
+                            rows.child(kv_row(
+                                t::ROUTE_OVERRIDE_LABEL,
+                                t::ROUTE_OVERRIDES[override_mode.index()].to_owned(),
+                                false,
+                            ))
+                        }),
+                )
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Tone, classify_route, extract_host};
+    use crate::copy as t;
+    use rainfall_app::{RouteTrace, RouteTransport};
+
+    #[test]
+    fn extracts_sanitized_host_without_credentials_or_query() {
+        assert_eq!(
+            extract_host("https://user:pass@huggingface.co/model/weights.bin?token=abc"),
+            Some("huggingface.co".to_owned())
+        );
+        assert_eq!(
+            extract_host("http://127.0.0.1:8080/file.iso#frag"),
+            Some("127.0.0.1:8080".to_owned())
+        );
+        assert_eq!(extract_host("not-a-url"), None);
+    }
+
+    #[test]
+    fn classifies_direct_proxy_mirror_and_fallback_badges() {
+        let direct = classify_route(&RouteTrace {
+            transport: RouteTransport::Direct,
+            ..Default::default()
+        });
+        assert_eq!(direct.badge_label, t::ROUTE_DIRECT);
+        assert_eq!(direct.tone, Tone::Success);
+
+        let proxy = classify_route(&RouteTrace {
+            transport: RouteTransport::ManualProxy,
+            ..Default::default()
+        });
+        assert_eq!(proxy.badge_label, t::ROUTE_PROXY);
+        assert_eq!(proxy.tone, Tone::Info);
+
+        let mirror_direct = classify_route(&RouteTrace {
+            transport: RouteTransport::Direct,
+            mirror_name: Some("HuggingFace 镜像".into()),
+            ..Default::default()
+        });
+        assert_eq!(mirror_direct.badge_label, t::ROUTE_MIRROR_DIRECT);
+        assert_eq!(mirror_direct.tone, Tone::Accent);
+
+        let fallback_proxy = classify_route(&RouteTrace {
+            transport: RouteTransport::SystemProxy,
+            mirror_fallback: true,
+            ..Default::default()
+        });
+        assert_eq!(fallback_proxy.badge_label, t::ROUTE_FALLBACK_PROXY);
+        assert_eq!(fallback_proxy.tone, Tone::Warning);
     }
 }

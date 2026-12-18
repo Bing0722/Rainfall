@@ -26,6 +26,7 @@ pub(super) struct RowAvailability {
     pub details: bool,
     pub remove: bool,
     pub delete_file: bool,
+    pub set_route: bool,
     pub resume_label: &'static str,
 }
 
@@ -42,6 +43,7 @@ impl RowAvailability {
                 details: false,
                 remove: false,
                 delete_file: false,
+                set_route: false,
                 resume_label: t::RESUME,
             };
         };
@@ -61,6 +63,11 @@ impl RowAvailability {
             details: true,
             remove: row.can_remove(),
             delete_file: row.can_delete_file(),
+            // 仅在尚未传输或已停驻状态允许切换单任务路线覆盖（与 scheduler 裁决一致）。
+            set_route: matches!(
+                row.state(),
+                TaskState::Queued | TaskState::Paused | TaskState::Failed
+            ),
             resume_label,
         }
     }

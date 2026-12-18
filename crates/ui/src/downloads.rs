@@ -131,6 +131,7 @@ pub(super) fn render_segmented_bar(row: &Row, tall: bool, cx: &App) -> AnyElemen
 pub(super) struct Downloads {
     pub(super) list: TaskList,
     shell: WeakEntity<Shell>,
+    controller: Controller,
     loaded: bool,
     failed: bool,
     widths: [Pixels; 6],
@@ -156,11 +157,12 @@ fn widths(available: Pixels, rem: Pixels) -> [Pixels; 6] {
 }
 
 impl Downloads {
-    pub(super) fn new(window: &Window, shell: WeakEntity<Shell>) -> Self {
+    pub(super) fn new(window: &Window, shell: WeakEntity<Shell>, controller: Controller) -> Self {
         let rem = window.rem_size();
         Self {
             list: TaskList::default(),
             shell,
+            controller,
             loaded: false,
             failed: false,
             widths: widths(stage_table_width(window.viewport_size().width, rem), rem),
@@ -193,12 +195,29 @@ impl TableDelegate for Downloads {
                     });
                 })
         };
+        let current_route = row.route_override();
+        let route_item = |label: &'static str, mode: RouteOverride| {
+            let shell = self.shell.clone();
+            PopupMenuItem::new(label)
+                .checked(current_route == mode)
+                .disabled(!avail.set_route)
+                .on_click(move |_, w, cx| {
+                    let shell = shell.clone();
+                    w.defer(cx, move |w, cx| {
+                        let _ = shell.update(cx, |this, cx| this.set_task_route(id, mode, w, cx));
+                    });
+                })
+        };
         use RowCommand::*;
         menu.item(item(t::PAUSE, Pause).icon(Icon::new(Glyph::Pause)))
             .item(item(avail.resume_label, Resume).icon(Icon::new(Glyph::Play)))
             .when(avail.retry, |m| {
                 m.item(item(t::RETRY_NOW, Retry).icon(Icon::new(Glyph::RotateCw)))
             })
+            .separator()
+            .item(route_item(t::ROUTE_OVERRIDE_MENU[0], RouteOverride::Auto))
+            .item(route_item(t::ROUTE_OVERRIDE_MENU[1], RouteOverride::Direct))
+            .item(route_item(t::ROUTE_OVERRIDE_MENU[2], RouteOverride::Proxy))
             .separator()
             .item(item(t::OPEN_FILE, Open).icon(Icon::new(Glyph::File)))
             .item(item(t::REVEAL, Reveal))
@@ -254,23 +273,45 @@ impl TableDelegate for Downloads {
         let text = |value: String| div().w_full().truncate().child(value).into_any_element();
         let id = row.id();
         match column {
-            0 => h_flex()
-                .gap_2()
-                .overflow_hidden()
-                .w_full()
-                .child(
-                    Icon::new(Glyph::File)
-                        .small()
-                        .text_color(cx.theme().secondary_foreground),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(row.name().to_owned()),
-                )
-                .into_any_element(),
+            0 => {
+                // 已有引擎实测路线时直接展示事实；尚未探测的任务按当前网络策略实时预判并标注「预计」。
+                let route_info = row
+                    .route()
+                    .cloned()
+                    .map(|trace| (trace, false))
+                    .or_else(|| {
+                        self.controller
+                            .preview_route(row.url(), row.route_override())
+                            .map(|trace| (trace, true))
+                    });
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .overflow_hidden()
+                    .w_full()
+                    .child(
+                        Icon::new(Glyph::File)
+                            .small()
+                            .flex_none()
+                            .text_color(cx.theme().secondary_foreground),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(row.name().to_owned()),
+                    )
+                    .when_some(route_info, |cell, (trace, predicted)| {
+                        cell.child(
+                            kit::RouteBadge::new(("row-route", id as u64), trace)
+                                .origin_url(row.url().to_owned())
+                                .override_mode(row.route_override())
+                                .predicted(predicted),
+                        )
+                    })
+                    .into_any_element()
+            }
             1 => text(
                 row.total()
                     .map(list::bytes)
@@ -697,6 +738,35 @@ pub(super) fn select(
 }
 
 impl Shell {
+    pub(super) fn set_task_route(
+        &mut self,
+        id: i64,
+        mode: RouteOverride,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.ready || w.has_active_dialog(cx) {
+            return;
+        }
+        match self.controller.set_route_override(id, mode) {
+            Ok(()) => {
+                self.notify_toast(
+                    w,
+                    cx,
+                    toast::ToastKind::Info,
+                    t::TOAST_ROUTE_UPDATED_TITLE,
+                    format!(
+                        "{} · {}",
+                        t::ROUTE_OVERRIDES[mode.index()],
+                        t::ROUTE_RESUME_NOTE
+                    ),
+                );
+            }
+            Err(e) => self.fault = Some(e),
+        }
+        cx.notify();
+    }
+
     pub(super) fn run_row_action(
         &mut self,
         id: i64,

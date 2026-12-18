@@ -12,7 +12,9 @@ pub mod theme;
 pub mod toast;
 mod traffic;
 pub use list::TaskList;
-use rainfall_app::{Controller, Fault, Feed, REFRESH_INTERVALS, Release, Row, TaskState, Update};
+use rainfall_app::{
+    Controller, Fault, Feed, REFRESH_INTERVALS, Release, RouteOverride, Row, TaskState, Update,
+};
 
 use copy as t;
 use gpui_kit::{
@@ -271,8 +273,12 @@ impl Shell {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t::SEARCH));
         let shell = cx.weak_entity();
         let table = cx.new(|cx| {
-            TableState::new(downloads::Downloads::new(window, shell), window, cx)
-                .row_selectable(true)
+            TableState::new(
+                downloads::Downloads::new(window, shell, controller.clone()),
+                window,
+                cx,
+            )
+            .row_selectable(true)
         });
         cx.subscribe(&table, |this, table, event: &TableEvent, cx| {
             match event {

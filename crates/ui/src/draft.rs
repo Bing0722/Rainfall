@@ -7,6 +7,7 @@ pub(super) struct Draft {
     url: Entity<InputState>,
     controller: Controller,
     immediate: Rc<Cell<bool>>,
+    route_override: Rc<Cell<RouteOverride>>,
     pending: Rc<Cell<bool>>,
     error: Rc<Cell<Option<Fault>>>,
     directory: Entity<InputState>,
@@ -24,6 +25,7 @@ impl Draft {
             name: input(t::AUTO_NAME),
             controller,
             immediate: Rc::new(Cell::new(true)),
+            route_override: Rc::new(Cell::new(RouteOverride::Auto)),
             pending: Rc::default(),
             error: Rc::default(),
         };
@@ -52,6 +54,7 @@ impl Draft {
         self.error.set(fault);
         if fault.is_none() {
             w.close_dialog(cx);
+            self.route_override.set(RouteOverride::Auto);
             for input in [&self.url, &self.name, &self.directory] {
                 input.update(cx, |s, cx| s.set_value("", w, cx));
             }
@@ -63,11 +66,12 @@ impl Draft {
         if self.pending.replace(true) {
             return;
         }
-        let result = self.controller.create(
+        let result = self.controller.create_with_route(
             &self.url.read(cx).value(),
             &self.directory.read(cx).value(),
             &self.name.read(cx).value(),
             self.immediate.get(),
+            self.route_override.get(),
         );
         if let Err(e) = result {
             self.pending.set(false);
@@ -102,13 +106,19 @@ impl Draft {
             let pending = fields.pending.get();
             let submit = fields.clone();
             let immediate = fields.immediate.clone();
+            let route_cell = fields.route_override.clone();
+            let route_mode = route_cell.get();
+            let route_preview = has_http_host(&url)
+                .then(|| fields.controller.preview_route(&url, route_mode))
+                .flatten();
+            let muted = cx.theme().muted_foreground;
             kit::apply_overlay_surface(
                 dialog
                     .close_button(!pending)
                     .keyboard(!pending)
                     .overlay_closable(!pending)
                     .title(t::NEW_TITLE)
-                    .w(w.rem_size() * 35.),
+                    .w(w.rem_size() * 36.),
                 cx,
             )
             .child(
@@ -127,6 +137,67 @@ impl Draft {
                     ))
                     .child(field(t::SAVE, &fields.directory, pending, cx))
                     .child(field(t::NAME, &fields.name, pending, cx))
+                    .child(
+                        v_flex()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .justify_between()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(cx.theme().secondary_foreground)
+                                            .child(t::ROUTE_LABEL),
+                                    )
+                                    .child(
+                                        TabBar::new("draft-route-override")
+                                            .segmented()
+                                            .xsmall()
+                                            .children(t::ROUTE_OVERRIDE_SHORT)
+                                            .selected_index(route_mode.index())
+                                            .on_click(move |ix: &usize, w, _| {
+                                                if !pending {
+                                                    route_cell.set(RouteOverride::from_index(*ix));
+                                                    w.refresh();
+                                                }
+                                            }),
+                                    ),
+                            )
+                            .child(if let Some(trace) = route_preview {
+                                let reason = trace.reason.clone();
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(
+                                        kit::RouteBadge::new("draft-route-preview", trace)
+                                            .origin_url(url.clone())
+                                            .override_mode(route_mode)
+                                            .predicted(true)
+                                            .compact(false),
+                                    )
+                                    .when(!reason.is_empty(), |row| {
+                                        row.child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .truncate()
+                                                .child(reason),
+                                        )
+                                    })
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(t::ROUTE_PREVIEW_EMPTY)
+                                    .into_any_element()
+                            }),
+                    )
                     .child(
                         Checkbox::new("immediate")
                             .label(t::IMMEDIATE)

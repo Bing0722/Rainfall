@@ -6,17 +6,18 @@
 //! keyboard focus to the task table.
 
 use super::{
-    ClipboardItem, Details, Glyph, Icon, Row, Shell, TaskState, command::RowAvailability,
-    copy as t, downloads, kit, list, theme, toast::ToastKind,
+    ClipboardItem, Details, Glyph, Icon, RouteOverride, Row, Shell, TaskState,
+    command::RowAvailability, copy as t, downloads, kit, list, theme, toast::ToastKind,
 };
 use gpui_kit::{
-    Animation, AnimationExt as _, App, Context, Focusable as _, FontWeight,
+    Anchor, Animation, AnimationExt as _, App, Context, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         h_flex,
         scroll::ScrollableElement as _,
+        tab::TabBar,
         v_flex,
     },
     div,
@@ -228,6 +229,28 @@ impl Shell {
             .unwrap_or_else(|| t::UNKNOWN.into());
         let open_row = row.clone();
         let reveal_row = row.clone();
+        let route_override = row.route_override();
+        let route_info = row
+            .route()
+            .cloned()
+            .map(|trace| (trace, false))
+            .or_else(|| {
+                self.controller
+                    .preview_route(&raw_url, route_override)
+                    .map(|trace| (trace, true))
+            });
+        let origin_host = kit::extract_host(&raw_url);
+        let effective_host = route_info.as_ref().and_then(|(trace, _)| {
+            trace
+                .effective_host
+                .as_ref()
+                .filter(|eff| trace.uses_mirror() || origin_host.as_deref() != Some(eff.as_str()))
+                .cloned()
+        });
+        let route_reason = route_info
+            .as_ref()
+            .map(|(trace, _)| trace.reason.clone())
+            .filter(|s| !s.is_empty());
 
         let segments = row.segments();
         let segment_rows: Vec<_> = segments
@@ -428,6 +451,83 @@ impl Shell {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.secondary_foreground)
                                         .child(t::PROTOCOL_HEADING),
+                                )
+                                .when_some(route_info, |section, (trace, predicted)| {
+                                    section.child(
+                                        h_flex()
+                                            .w_full()
+                                            .gap_3()
+                                            .items_center()
+                                            .text_xs()
+                                            .child(
+                                                div()
+                                                    .w_24()
+                                                    .flex_none()
+                                                    .text_color(muted)
+                                                    .child(t::ROUTE_LABEL),
+                                            )
+                                            .child(
+                                                kit::RouteBadge::new(
+                                                    ("insp-route", id as u64),
+                                                    trace,
+                                                )
+                                                .origin_url(raw_url.clone())
+                                                .override_mode(route_override)
+                                                .predicted(predicted)
+                                                .compact(false)
+                                                .anchor(Anchor::TopRight),
+                                            ),
+                                    )
+                                })
+                                .when_some(route_reason, |section, reason| {
+                                    section.child(meta_row(
+                                        t::ROUTE_MATCH_REASON,
+                                        reason,
+                                        false,
+                                        cx,
+                                    ))
+                                })
+                                .when_some(effective_host, |section, host| {
+                                    section.child(meta_row(t::ROUTE_EFFECTIVE_HOST, host, true, cx))
+                                })
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .gap_3()
+                                        .items_center()
+                                        .text_xs()
+                                        .child(
+                                            div()
+                                                .w_24()
+                                                .flex_none()
+                                                .text_color(muted)
+                                                .child(t::ROUTE_OVERRIDE_LABEL),
+                                        )
+                                        .child(if avail.set_route {
+                                            TabBar::new(("insp-route-override", id as u64))
+                                                .segmented()
+                                                .xsmall()
+                                                .children(t::ROUTE_OVERRIDE_SHORT)
+                                                .selected_index(route_override.index())
+                                                .on_click(cx.listener(
+                                                    move |this, ix: &usize, w, cx| {
+                                                        this.set_task_route(
+                                                            id,
+                                                            RouteOverride::from_index(*ix),
+                                                            w,
+                                                            cx,
+                                                        );
+                                                    },
+                                                ))
+                                                .into_any_element()
+                                        } else {
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_color(theme.foreground)
+                                                .child(t::ROUTE_OVERRIDES[route_override.index()])
+                                                .into_any_element()
+                                        }),
                                 )
                                 .child(meta_row(
                                     t::RESUME_CAPABILITY,

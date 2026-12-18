@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [0.6.61] - 2026-12-18
+
+- feat(ui): 添加下载路线角标悬停预览卡并接入列表、新建与详情视图
+
+变更文件：新增 0、修改 11、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/command.rs`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/draft.rs`
+- 修改 `crates/ui/src/inspector.rs`
+- 修改 `crates/ui/src/kit.rs`
+- 修改 `crates/ui/src/lib.rs`
+
 ## [0.6.60] - 2026-12-18
 
 - feat(app): 持久化网络分流与镜像策略并向界面暴露路线接口
