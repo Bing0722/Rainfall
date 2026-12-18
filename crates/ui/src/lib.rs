@@ -595,7 +595,7 @@ impl Shell {
                             div().w(rems(13.5)).min_w_0().child(kit::styled_input(
                                 Input::new(&self.search)
                                     .small()
-                                    .h_7()
+                                    .h_8()
                                     .cleanable(true)
                                     .prefix(Icon::new(Glyph::Search).xsmall().text_color(muted))
                                     .suffix(
@@ -632,7 +632,7 @@ impl Shell {
             t::refresh_every(self.controller.preferences().refresh_ms)
         };
         h_flex()
-            .h_7()
+            .h_8()
             .flex_none()
             .px_5()
             .justify_between()
@@ -677,7 +677,9 @@ impl Shell {
                     .child(
                         Button::new("refresh-interval")
                             .ghost()
-                            .xsmall()
+                            .small()
+                            .h_6()
+                            .px_2()
                             .label(refresh_text)
                             .when(frozen, |b| b.text_color(theme.warning))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -687,8 +689,11 @@ impl Shell {
                     .child(
                         Button::new("toggle-refresh-pause")
                             .ghost()
-                            .xsmall()
-                            .icon(Icon::new(if frozen { Glyph::Play } else { Glyph::Pause }))
+                            .small()
+                            .size_6()
+                            .icon(
+                                Icon::new(if frozen { Glyph::Play } else { Glyph::Pause }).xsmall(),
+                            )
                             .accessibility_label(t::PAUSE_REFRESH_HINT)
                             .tooltip(t::PAUSE_REFRESH_HINT)
                             .on_click(cx.listener(|this, _, w, cx| {
@@ -809,7 +814,7 @@ impl Render for Shell {
                 shell.child(
                     h_flex()
                         .px_5()
-                        .h_10()
+                        .h_11()
                         .flex_none()
                         .items_center()
                         .justify_between()

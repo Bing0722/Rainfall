@@ -277,7 +277,9 @@ impl Shell {
                     .child(
                         Button::new("hero-rate-limit")
                             .ghost()
-                            .xsmall()
+                            .small()
+                            .h_6()
+                            .px_2()
                             .label(format!("{}: {limit_label}", t::LIMIT))
                             .when(limited, |b| b.text_color(theme.yellow))
                             .on_click(cx.listener(|this, _, w, cx| {

@@ -468,11 +468,13 @@ impl TableDelegate for Downloads {
             } else if !query_empty {
                 Button::new("clear")
                     .outline()
+                    .px_3()
                     .label(t::CLEAR)
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(ClearSearch), cx))
             } else {
                 Button::new("reset-filter")
                     .outline()
+                    .px_3()
                     .label(t::SHOW_ALL)
                     .on_click(move |_, _, cx| {
                         let _ = shell.update(cx, |this, cx| {
@@ -486,7 +488,8 @@ impl TableDelegate for Downloads {
 
 fn new_button(id: &'static str) -> Button {
     Button::new(id)
-        .icon(Icon::new(Glyph::Plus))
+        .px_3()
+        .icon(Icon::new(Glyph::Plus).small())
         .label(t::NEW)
         .tooltip(t::NEW_HINT)
         .on_click(|_, w, cx| w.dispatch_action(Box::new(NewDownload), cx))
@@ -540,16 +543,17 @@ impl Shell {
             ListAvailability::evaluate(self.ready, &self.table.read(cx).delegate().list);
         let shell = cx.weak_entity();
         let downloads_dir = self.controller.downloads();
+        // 1 rem = 13 px，工具栏按钮统一取 `h_8()`（26 px）并留足水平内边距，避免中文文字顶边。
         h_flex()
             .gap_1p5()
             .items_center()
             .child(
                 Button::new("new")
                     .small()
-                    .h_7()
+                    .h_8()
                     .when(!icon_only_new, |b| b.px_3().label(t::NEW))
-                    .when(icon_only_new, |b| b.w_7())
-                    .icon(Icon::new(Glyph::Plus))
+                    .when(icon_only_new, |b| b.w_8())
+                    .icon(Icon::new(Glyph::Plus).small())
                     .accessibility_label(t::NEW)
                     .tooltip(t::NEW_HINT)
                     .disabled(!self.ready)
@@ -559,10 +563,10 @@ impl Shell {
                 Button::new("pause")
                     .ghost()
                     .small()
-                    .h_7()
+                    .h_8()
                     .when(!icon_only_secondary, |b| b.px_2p5().label(t::PAUSE))
-                    .when(icon_only_secondary, |b| b.w_7())
-                    .icon(Icon::new(Glyph::Pause))
+                    .when(icon_only_secondary, |b| b.w_8())
+                    .icon(Icon::new(Glyph::Pause).small())
                     .accessibility_label(t::PAUSE)
                     .tooltip(t::CONTROLS)
                     .disabled(!avail.pause)
@@ -572,12 +576,12 @@ impl Shell {
                 Button::new("resume")
                     .ghost()
                     .small()
-                    .h_7()
+                    .h_8()
                     .when(!icon_only_secondary, |b| {
                         b.px_2p5().label(avail.resume_label)
                     })
-                    .when(icon_only_secondary, |b| b.w_7())
-                    .icon(Icon::new(Glyph::Play))
+                    .when(icon_only_secondary, |b| b.w_8())
+                    .icon(Icon::new(Glyph::Play).small())
                     .accessibility_label(avail.resume_label)
                     .tooltip(t::CONTROLS)
                     .disabled(!avail.resume)
@@ -587,10 +591,10 @@ impl Shell {
                 Button::new("remove")
                     .ghost()
                     .small()
-                    .h_7()
+                    .h_8()
                     .when(!icon_only_secondary, |b| b.px_2p5().label(t::REMOVE))
-                    .when(icon_only_secondary, |b| b.w_7())
-                    .icon(Icon::new(Glyph::Trash))
+                    .when(icon_only_secondary, |b| b.w_8())
+                    .icon(Icon::new(Glyph::Trash).small())
                     .accessibility_label(t::REMOVE)
                     .disabled(!avail.remove)
                     .on_click(cx.listener(|this, _, w, cx| this.remove_record(w, cx))),
@@ -599,9 +603,9 @@ impl Shell {
                 Button::new("more-actions")
                     .ghost()
                     .small()
-                    .h_7()
-                    .w_7()
-                    .icon(Icon::new(Glyph::Ellipsis))
+                    .h_8()
+                    .w_8()
+                    .icon(Icon::new(Glyph::Ellipsis).small())
                     .accessibility_label(t::MORE_ACTIONS)
                     .tooltip(t::MORE_ACTIONS)
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {

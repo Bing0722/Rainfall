@@ -547,7 +547,7 @@ impl Shell {
                     .child(control)
             };
             v_flex()
-                .w(rems(24.))
+                .w(rems(27.))
                 .p_3()
                 .gap_3()
                 .text_sm()
@@ -560,7 +560,7 @@ impl Shell {
                     t::THEME,
                     TabBar::new("quick-theme")
                         .segmented()
-                        .xsmall()
+                        .small()
                         .children(t::THEMES)
                         .selected_index(theme_ix)
                         .on_click(move |ix: &usize, w, cx| {
@@ -582,7 +582,7 @@ impl Shell {
                     t::BACKDROP,
                     TabBar::new("quick-backdrop")
                         .segmented()
-                        .xsmall()
+                        .small()
                         .children(t::BACKDROPS)
                         .selected_index(backdrop_ix)
                         .on_click(move |ix: &usize, w, cx| {
@@ -600,7 +600,7 @@ impl Shell {
                     t::DENSITY,
                     TabBar::new("quick-density")
                         .segmented()
-                        .xsmall()
+                        .small()
                         .children(t::DENSITIES)
                         .selected_index(density_ix)
                         .on_click(move |ix: &usize, _, cx| {
@@ -617,7 +617,7 @@ impl Shell {
                     t::OVERVIEW,
                     TabBar::new("quick-overview")
                         .segmented()
-                        .xsmall()
+                        .small()
                         .children(t::MODES)
                         .selected_index(overview_ix)
                         .on_click(move |ix: &usize, _, cx| {
@@ -634,7 +634,7 @@ impl Shell {
                     t::GLOBAL_RATE,
                     TabBar::new("quick-speed")
                         .segmented()
-                        .xsmall()
+                        .small()
                         .children(t::RATE_OPTIONS)
                         .selected_index(speed_ix)
                         .on_click(move |ix: &usize, _, cx| {
@@ -656,6 +656,7 @@ impl Shell {
                         Button::new("quick-open-settings")
                             .ghost()
                             .small()
+                            .h_8()
                             .w_full()
                             .label(t::OPEN_FULL_SETTINGS)
                             .on_click(move |_, w, cx| {
@@ -1094,12 +1095,20 @@ impl Shell {
                             (SECTION_UPDATES, "updates", Glyph::RotateCw, t::UPDATES),
                         ]
                         .map(|(keys, id, icon, label)| {
+                            // `Button::label` 内部默认居中；侧栏导航使用占满宽度的子行实现稳定左对齐。
                             Button::new(id)
                                 .ghost()
-                                .justify_start()
+                                .h_8()
                                 .px_3()
-                                .icon(Icon::new(icon))
-                                .label(label)
+                                .accessibility_label(label)
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(Icon::new(icon).small())
+                                        .child(label),
+                                )
                                 .selected(keys == section)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.pages.section = keys;
@@ -1267,7 +1276,7 @@ impl Shell {
                                                 Button::new("test-toast")
                                                     .outline()
                                                     .small()
-                                                    .h_7()
+                                                    .h_8()
                                                     .px_3()
                                                     .label(t::TEST_TOAST)
                                                     .on_click(cx.listener(|this, _, w, cx| {
@@ -1310,7 +1319,9 @@ impl Shell {
                                         .child(
                                             Button::new("reset-all-seeds")
                                                 .outline()
-                                                .xsmall()
+                                                .small()
+                                                .h_7()
+                                                .px_2p5()
                                                 .disabled(!has_custom_palette)
                                                 .label(t::RESET_PALETTE)
                                                 .on_click(cx.listener(|this, _, w, cx| {
@@ -1341,7 +1352,9 @@ impl Shell {
                                                 .child(
                                                     Button::new(("reset-seed", ix as u64))
                                                         .ghost()
-                                                        .xsmall()
+                                                        .small()
+                                                        .h_7()
+                                                        .px_2p5()
                                                         .label(t::RESET_SEED)
                                                         .on_click(cx.listener(
                                                             move |this, _, w, cx| {
@@ -1375,7 +1388,7 @@ impl Shell {
                                                         .child(kit::styled_input(
                                                             Input::new(&self.customizer.code_input)
                                                                 .small()
-                                                                .h_7(),
+                                                                .h_8(),
                                                             cx,
                                                         )),
                                                 )
@@ -1383,7 +1396,7 @@ impl Shell {
                                                     Button::new("apply-share-code")
                                                         .outline()
                                                         .small()
-                                                        .h_7()
+                                                        .h_8()
                                                         .px_3()
                                                         .label(t::APPLY_CODE)
                                                         .on_click(cx.listener(|this, _, w, cx| {
@@ -1394,7 +1407,7 @@ impl Shell {
                                                     Button::new("copy-share-code")
                                                         .ghost()
                                                         .small()
-                                                        .h_7()
+                                                        .h_8()
                                                         .px_3()
                                                         .label(t::COPY_CODE)
                                                         .on_click(cx.listener(|this, _, w, cx| {
@@ -1490,7 +1503,7 @@ impl Shell {
                                                             Button::new("reset-directory")
                                                                 .ghost()
                                                                 .small()
-                                                                .h_7()
+                                                                .h_8()
                                                                 .px_2p5()
                                                                 .label(t::SYSTEM_DIR)
                                                                 .disabled(prefs.directory.is_none())
@@ -1507,7 +1520,7 @@ impl Shell {
                                                             Button::new("choose-directory")
                                                                 .outline()
                                                                 .small()
-                                                                .h_7()
+                                                                .h_8()
                                                                 .px_3()
                                                                 .label(t::BROWSE)
                                                                 .on_click(cx.listener(
@@ -1685,7 +1698,7 @@ impl Shell {
                                                                     &self.network.proxy_input,
                                                                 )
                                                                 .small()
-                                                                .h_7(),
+                                                                .h_8(),
                                                                 cx,
                                                             )),
                                                     )
@@ -1693,7 +1706,7 @@ impl Shell {
                                                         Button::new("net-apply-proxy")
                                                             .outline()
                                                             .small()
-                                                            .h_7()
+                                                            .h_8()
                                                             .px_3()
                                                             .label(t::NET_APPLY)
                                                             .on_click(cx.listener(
@@ -1808,7 +1821,7 @@ impl Shell {
                                                                 &self.network.direct_rules_input,
                                                             )
                                                             .small()
-                                                            .h_7(),
+                                                            .h_8(),
                                                             cx,
                                                         ),
                                                     ),
@@ -1831,7 +1844,7 @@ impl Shell {
                                                                 &self.network.proxy_rules_input,
                                                             )
                                                             .small()
-                                                            .h_7(),
+                                                            .h_8(),
                                                             cx,
                                                         ),
                                                     ),
@@ -1842,7 +1855,7 @@ impl Shell {
                                                 Button::new("net-save-rules")
                                                     .outline()
                                                     .small()
-                                                    .h_7()
+                                                    .h_8()
                                                     .px_3()
                                                     .label(t::NET_SAVE_RULES)
                                                     .on_click(cx.listener(|this, _, w, cx| {
@@ -1931,7 +1944,7 @@ impl Shell {
                                                                 &self.network.hf_mirror_input,
                                                             )
                                                             .small()
-                                                            .h_7(),
+                                                            .h_8(),
                                                             cx,
                                                         )),
                                                 )
@@ -1939,7 +1952,7 @@ impl Shell {
                                                     Button::new("net-save-hf-mirror")
                                                         .outline()
                                                         .small()
-                                                        .h_7()
+                                                        .h_8()
                                                         .px_3()
                                                         .label(t::NET_APPLY)
                                                         .on_click(cx.listener(|this, _, w, cx| {
@@ -2008,7 +2021,7 @@ impl Shell {
                                                                 &self.network.gh_mirror_input,
                                                             )
                                                             .small()
-                                                            .h_7(),
+                                                            .h_8(),
                                                             cx,
                                                         )),
                                                 )
@@ -2016,7 +2029,7 @@ impl Shell {
                                                     Button::new("net-save-gh-mirror")
                                                         .outline()
                                                         .small()
-                                                        .h_7()
+                                                        .h_8()
                                                         .px_3()
                                                         .label(t::NET_APPLY)
                                                         .on_click(cx.listener(|this, _, w, cx| {
@@ -2062,7 +2075,9 @@ impl Shell {
                                                 |(ix, (label, sample_url))| {
                                                     Button::new(("net-sample", ix as u64))
                                                         .ghost()
-                                                        .xsmall()
+                                                        .small()
+                                                        .h_7()
+                                                        .px_2p5()
                                                         .label(label)
                                                         .on_click(cx.listener(
                                                             move |this, _, w, cx| {
@@ -2085,7 +2100,7 @@ impl Shell {
                                         kit::styled_input(
                                             Input::new(&self.network.probe_url_input)
                                                 .small()
-                                                .h_7()
+                                                .h_8()
                                                 .cleanable(true),
                                             cx,
                                         ),
@@ -2248,7 +2263,7 @@ impl Shell {
                                         .child(
                                             Button::new("check-release")
                                                 .small()
-                                                .h_7()
+                                                .h_8()
                                                 .px_3()
                                                 .label(t::CHECK_NOW)
                                                 .disabled(
@@ -2301,9 +2316,12 @@ impl Shell {
                                                                 .when(ready, |b| b.primary())
                                                                 .when(!ready, |b| b.outline())
                                                                 .small()
-                                                                .h_7()
-                                                                .px_2p5()
-                                                                .icon(Icon::new(Glyph::ArrowUp))
+                                                                .h_8()
+                                                                .px_3()
+                                                                .icon(
+                                                                    Icon::new(Glyph::ArrowUp)
+                                                                        .small(),
+                                                                )
                                                                 .label(label)
                                                                 .on_click(cx.listener(
                                                                     |this, _, w, cx| {

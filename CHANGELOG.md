@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [0.6.73] - 2026-12-19
+
+- fix(ui): 统一 13px 基准下全界面按钮与分段控件尺寸并修正液态玻璃分段槽对比度
+
+变更文件：新增 0、修改 12、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/draft.rs`
+- 修改 `crates/ui/src/hero.rs`
+- 修改 `crates/ui/src/inspector.rs`
+- 修改 `crates/ui/src/intake.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/pages.rs`
+- 修改 `crates/ui/src/theme.rs`
+
 ## [0.6.72] - 2026-12-19
 
 - feat(ui): 优化设置页自适应宽屏卡片布局并移除冗余页首标题

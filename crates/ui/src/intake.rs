@@ -428,7 +428,7 @@ impl Shell {
                             .child(
                                 TabBar::new("intake-route-override")
                                     .segmented()
-                                    .xsmall()
+                                    .small()
                                     .children(t::ROUTE_OVERRIDE_SHORT)
                                     .selected_index(route_mode.index())
                                     .on_click(move |ix: &usize, w, _| {

@@ -1220,13 +1220,20 @@ pub fn compile_for_backdrop(seeds: Seeds, backdrop: Backdrop) -> (ThemeColor, Pa
         let elevated = palette.surface(SurfaceTier::Elevated);
         let control = palette.surface(SurfaceTier::Control);
         let pill = palette.surface(SurfaceTier::ActivePill);
+        // `TabBar::segmented()` 使用 `tokens.background` 绘制滑块激活胶囊，
+        // 因此外槽采用略微内凹的磨砂底色，让浅色与深色液态玻璃下的选中胶囊都能清晰浮起。
+        let seg_track = if light {
+            Rgb::mix(s.sunken, bg, 0.34).with_alpha(0.68)
+        } else {
+            Rgb::mix(s.sunken, bg, 0.62).with_alpha(0.76)
+        };
         c.popover = elevated.solid_bg;
-        c.tab_bar = control.solid_bg;
-        c.tab_bar_segmented = control.solid_bg;
+        c.tab_bar = seg_track;
+        c.tab_bar_segmented = seg_track;
         c.tab_active = pill.solid_bg;
         c.button = control.solid_bg;
         c.button_hover = pill.solid_bg;
-        c.button_active = pill.solid_bg.opacity(0.96);
+        c.button_active = pill.solid_bg;
     }
 
     (c, palette)
@@ -1397,15 +1404,15 @@ pub fn sync(p: &Preferences, window: &mut Window, cx: &mut App) {
         theme.mono_font_size = (base_font - px(1.)).max(px(10.));
         // 关闭外扩 3px 粗焦点环，改为克制的 1px 主题色聚焦描边，避免输入框与顶栏搜索框外框突兀或裁切。
         theme.focus_ring = false;
-        // 同心圆角层级随材质微调（纯色/云母 6/14px，亚克力 8/16px，液态玻璃 9/18px）。
+        // 同心圆角层级随材质微调（控件统一 6px 防压迫紧凑中文标签；卡片纯色/云母 12px，亚克力/液态玻璃 14px）。
         theme.radius = palette.control_radius;
         theme.radius_lg = palette.card_radius;
         theme.notification.placement = placement;
 
         if effective_backdrop.has_ambient_glow() {
-            // 将高密度磨砂渐变同步写入 ThemeTokens，使原生 Popover / Button / 分段胶囊自动获得玻璃光泽。
+            // 将高密度磨砂渐变同步写入 ThemeTokens，使原生 Popover / Button / 标签页自动获得玻璃光泽；
+            // 分段外槽保留 `colors.tab_bar_segmented` 的内凹磨砂色，衬托 `tokens.background` 激活胶囊。
             theme.tokens.popover = ThemeToken::new(elevated.solid_bg, elevated.bg);
-            theme.tokens.tab_bar_segmented = ThemeToken::new(control.solid_bg, control.bg);
             theme.tokens.tab_active = ThemeToken::new(pill.solid_bg, pill.bg);
             theme.tokens.button = ThemeToken::new(control.solid_bg, control.bg);
             theme.tokens.button_hover = ThemeToken::new(pill.solid_bg, pill.bg);
@@ -1494,6 +1501,10 @@ mod tests {
                 assert!(
                     palette.control_radius <= px(6.),
                     "控件圆角不得大于 6px，防止挤压紧凑按钮中的中文文字与图标"
+                );
+                assert_ne!(
+                    colors.tab_bar_segmented, colors.background,
+                    "分段外槽底色必须与激活胶囊（background）保持层次对比"
                 );
                 assert!(colors.overlay.a >= 0.30);
             }

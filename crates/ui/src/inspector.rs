@@ -160,8 +160,9 @@ impl Shell {
                         .child(
                             Button::new("close-gone-inspector")
                                 .ghost()
-                                .xsmall()
-                                .icon(Icon::new(Glyph::X))
+                                .small()
+                                .size_6()
+                                .icon(Icon::new(Glyph::X).xsmall())
                                 .accessibility_label(t::CLOSE)
                                 .on_click(cx.listener(|this, _, w, cx| {
                                     this.close_inspector(w, cx);
@@ -337,8 +338,9 @@ impl Shell {
                     .child(
                         Button::new("close-inspector")
                             .ghost()
-                            .xsmall()
-                            .icon(Icon::new(Glyph::X))
+                            .small()
+                            .size_6()
+                            .icon(Icon::new(Glyph::X).xsmall())
                             .accessibility_label(t::CLOSE)
                             .tooltip(t::CLOSE)
                             .on_click(cx.listener(|this, _, w, cx| {
@@ -367,8 +369,10 @@ impl Shell {
                                     banner.action(
                                         Button::new("inspector-recover")
                                             .outline()
-                                            .xsmall()
-                                            .icon(Icon::new(Glyph::Play))
+                                            .small()
+                                            .h_7()
+                                            .px_2p5()
+                                            .icon(Icon::new(Glyph::Play).xsmall())
                                             .label(avail.resume_label)
                                             .on_click(cx.listener(|this, _, w, cx| {
                                                 this.command(false, w, cx)
@@ -507,7 +511,7 @@ impl Shell {
                                         .child(if avail.set_route {
                                             TabBar::new(("insp-route-override", id as u64))
                                                 .segmented()
-                                                .xsmall()
+                                                .small()
                                                 .children(t::ROUTE_OVERRIDE_SHORT)
                                                 .selected_index(route_override.index())
                                                 .on_click(cx.listener(
@@ -582,8 +586,9 @@ impl Shell {
                                                             id as u64,
                                                         ))
                                                         .ghost()
-                                                        .xsmall()
-                                                        .icon(Icon::new(Glyph::FolderOpen))
+                                                        .small()
+                                                        .size_6()
+                                                        .icon(Icon::new(Glyph::FolderOpen).xsmall())
                                                         .tooltip(t::REVEAL)
                                                         .accessibility_label(t::REVEAL)
                                                         .on_click(move |_, _, cx| {
@@ -613,13 +618,15 @@ impl Shell {
                     .border_color(border)
                     .child(
                         h_flex()
-                            .gap_1()
+                            .gap_1p5()
                             .when(avail.pause, |bar| {
                                 bar.child(
                                     Button::new("insp-pause")
                                         .outline()
-                                        .xsmall()
-                                        .icon(Icon::new(Glyph::Pause))
+                                        .small()
+                                        .h_7()
+                                        .px_2p5()
+                                        .icon(Icon::new(Glyph::Pause).xsmall())
                                         .label(t::PAUSE)
                                         .on_click(
                                             cx.listener(|this, _, w, cx| this.command(true, w, cx)),
@@ -630,8 +637,10 @@ impl Shell {
                                 bar.child(
                                     Button::new("insp-resume")
                                         .outline()
-                                        .xsmall()
-                                        .icon(Icon::new(Glyph::Play))
+                                        .small()
+                                        .h_7()
+                                        .px_2p5()
+                                        .icon(Icon::new(Glyph::Play).xsmall())
                                         .label(avail.resume_label)
                                         .on_click(
                                             cx.listener(|this, _, w, cx| {
@@ -644,8 +653,10 @@ impl Shell {
                                 bar.child(
                                     Button::new("insp-retry")
                                         .outline()
-                                        .xsmall()
-                                        .icon(Icon::new(Glyph::RotateCw))
+                                        .small()
+                                        .h_7()
+                                        .px_2p5()
+                                        .icon(Icon::new(Glyph::RotateCw).xsmall())
                                         .label(t::RETRY_NOW)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             if this
@@ -667,8 +678,10 @@ impl Shell {
                                 bar.child(
                                     Button::new("insp-open")
                                         .outline()
-                                        .xsmall()
-                                        .icon(Icon::new(Glyph::File))
+                                        .small()
+                                        .h_7()
+                                        .px_2p5()
+                                        .icon(Icon::new(Glyph::File).xsmall())
                                         .label(t::OPEN_FILE)
                                         .on_click(move |_, _, cx| {
                                             downloads::open(&open_row, false, cx)
@@ -679,8 +692,10 @@ impl Shell {
                                 bar.child(
                                     Button::new("insp-reveal")
                                         .outline()
-                                        .xsmall()
-                                        .icon(Icon::new(Glyph::FolderOpen))
+                                        .small()
+                                        .h_7()
+                                        .px_2p5()
+                                        .icon(Icon::new(Glyph::FolderOpen).xsmall())
                                         .label(t::REVEAL)
                                         .on_click(move |_, _, cx| {
                                             downloads::open(&reveal_row, true, cx)
@@ -694,7 +709,9 @@ impl Shell {
                             .child(
                                 Button::new("insp-copy-url")
                                     .ghost()
-                                    .xsmall()
+                                    .small()
+                                    .h_7()
+                                    .px_2p5()
                                     .disabled(!avail.copy_url)
                                     .label(t::COPY_URL)
                                     .on_click(cx.listener(move |this, _, w, cx| {
@@ -704,8 +721,9 @@ impl Shell {
                             .child(
                                 Button::new("insp-remove")
                                     .ghost()
-                                    .xsmall()
-                                    .icon(Icon::new(Glyph::Trash))
+                                    .small()
+                                    .size_7()
+                                    .icon(Icon::new(Glyph::Trash).xsmall())
                                     .disabled(!avail.remove)
                                     .accessibility_label(t::REMOVE)
                                     .tooltip(t::REMOVE)
