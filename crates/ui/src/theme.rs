@@ -682,21 +682,21 @@ impl Palette {
             }
 
             Backdrop::LiquidGlass => {
-                // 液态玻璃双层清晰度设计：
-                // 1) 主内容卡片保留斜向折射渐变 + 1px 镜面内高光 + 浮雕双阴影；
-                // 2) 悬浮弹出层（Popover / Toast / Dialog / Inspector）采用 94%-97% 着墨厚磨砂，
-                //    保证叠加在密集任务表之上仍清晰锐利、不透穿。
-                let spec_hi = white.opacity(if dark { 0.28 } else { 0.86 });
-                let spec_edge = white.opacity(if dark { 0.20 } else { 0.68 });
+                // Apple 风格液态玻璃双层光学配方：
+                // 1) 主内容卡片使用高通透低不透明度底色 + 斜向天光渐变 + 顶/底双向高光与焦散反射，配合 DWM 背景模糊呈现晶莹玻璃质感；
+                // 2) 悬浮弹出层（Popover / Toast / Dialog / Inspector）维持 94%-97% 厚磨砂，保证密集文字之上清晰锐利不透穿。
+                let spec_hi = white.opacity(if dark { 0.24 } else { 0.88 });
+                let spec_edge = white.opacity(if dark { 0.16 } else { 0.76 });
+                let caustic_bot = white.opacity(if dark { 0.06 } else { 0.36 });
                 let (bg, solid_bg, border, radius, shadows) = match tier {
                     SurfaceTier::Card => {
                         let top = blend_hsla(
                             self.surface_elevated,
                             white,
-                            if dark { 0.08 } else { 0.62 },
-                            if dark { 0.78 } else { 0.85 },
+                            if dark { 0.10 } else { 0.68 },
+                            if dark { 0.56 } else { 0.72 },
                         );
-                        let bot = self.surface_card.opacity(if dark { 0.70 } else { 0.76 });
+                        let bot = self.surface_card.opacity(if dark { 0.44 } else { 0.58 });
                         (
                             linear_gradient(
                                 145.,
@@ -715,16 +715,23 @@ impl Palette {
                                     inset: true,
                                 },
                                 BoxShadow {
-                                    color: ink.opacity(if dark { 0.20 } else { 0.05 }),
+                                    color: caustic_bot,
+                                    offset: point(px(0.), px(-1.)),
+                                    blur_radius: px(1.),
+                                    spread_radius: px(0.),
+                                    inset: true,
+                                },
+                                BoxShadow {
+                                    color: ink.opacity(if dark { 0.16 } else { 0.05 }),
                                     offset: point(px(0.), px(2.)),
-                                    blur_radius: px(4.),
+                                    blur_radius: px(6.),
                                     spread_radius: px(0.),
                                     inset: false,
                                 },
                                 BoxShadow {
-                                    color: ink.opacity(if dark { 0.42 } else { 0.18 }),
+                                    color: ink.opacity(if dark { 0.34 } else { 0.14 }),
                                     offset: point(px(0.), px(14.)),
-                                    blur_radius: px(28.),
+                                    blur_radius: px(30.),
                                     spread_radius: px(-12.),
                                     inset: false,
                                 },
@@ -940,8 +947,8 @@ pub fn compile_for_backdrop(seeds: Seeds, backdrop: Backdrop) -> (ThemeColor, Pa
             card_rgb.with_alpha(if light { 0.84 } else { 0.76 }),
         ),
         Backdrop::LiquidGlass => (
-            bg.with_alpha(if light { 0.76 } else { 0.72 }),
-            card_rgb.with_alpha(if light { 0.82 } else { 0.76 }),
+            bg.with_alpha(if light { 0.66 } else { 0.58 }),
+            card_rgb.with_alpha(if light { 0.70 } else { 0.54 }),
         ),
     };
 
@@ -1218,8 +1225,12 @@ pub fn compile_for_backdrop(seeds: Seeds, backdrop: Backdrop) -> (ThemeColor, Pa
         surface_control: control_rgb.to_hsla(),
         surface_pill: pill_active_rgb.to_hsla(),
         shadow_ink,
-        ambient_a: seeds.chart.with_alpha(if light { 0.16 } else { 0.18 }),
-        ambient_b: seeds.accent.with_alpha(if light { 0.12 } else { 0.14 }),
+        ambient_a: if light {
+            Rgb::hex(0xffffff).with_alpha(0.24)
+        } else {
+            Rgb::hex(0xffffff).with_alpha(0.045)
+        },
+        ambient_b: seeds.chart.with_alpha(if light { 0.06 } else { 0.035 }),
         card_radius,
         control_radius,
     };

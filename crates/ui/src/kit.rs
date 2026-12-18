@@ -19,7 +19,7 @@ use gpui_kit::{
         ActiveTheme as _, Icon, Sizable as _, h_flex, hover_card::HoverCard, input::Input,
         shimmer::ShimmerText, tag::Tag, v_flex,
     },
-    div,
+    div, linear_color_stop, linear_gradient,
     prelude::FluentBuilder as _,
     px, rems,
 };
@@ -69,15 +69,15 @@ pub fn surface_card(cx: &App) -> Div {
         .rounded(recipe.radius)
         .shadow(recipe.shadows)
         .when_some(recipe.top_specular, |card, spec| {
-            // 顶部 1 设备像素镜面内高光条，强化玻璃与亚克力切面层次。
+            // 顶部 1 设备像素柔和镜面内高光条，贴合圆角边缘而不刺眼。
             card.child(
                 div()
                     .absolute()
                     .top_0()
-                    .left_4()
-                    .right_4()
+                    .left_3()
+                    .right_3()
                     .h(px(1.))
-                    .bg(spec),
+                    .bg(spec.opacity(0.8)),
             )
         })
 }
@@ -116,9 +116,8 @@ pub fn styled_input(input: Input, cx: &App) -> Input {
         .shadow_none()
 }
 
-/// 在亚克力或液态玻璃材质下，于窗口根画布底层铺设柔和环境光晕，让半透明玻璃卡片产生真实的明暗折射层次。
-///
-/// 仅用于背景绘制，不拦截指针或焦点事件；纯色与云母材质下返回 `None`，零额外绘制开销。
+/// 在亚克力或液态玻璃材质下，于窗口根画布底层铺设满幅斜向光学天光晕染，彻底避免几何圆斑硬边，
+/// 让系统 DWM 模糊与卡片内高光折射自然衔接；纯色与云母材质下返回 `None`，零额外绘制开销。
 pub fn ambient_backdrop(cx: &App) -> Option<AnyElement> {
     let palette = cx.global::<Palette>();
     if !palette.backdrop.has_ambient_glow() {
@@ -128,25 +127,11 @@ pub fn ambient_backdrop(cx: &App) -> Option<AnyElement> {
         div()
             .absolute()
             .inset_0()
-            .overflow_hidden()
-            .child(
-                div()
-                    .absolute()
-                    .top(px(-140.))
-                    .left(px(-90.))
-                    .size(px(460.))
-                    .rounded_full()
-                    .bg(palette.ambient_a),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .bottom(px(-180.))
-                    .right(px(-110.))
-                    .size(px(520.))
-                    .rounded_full()
-                    .bg(palette.ambient_b),
-            )
+            .bg(linear_gradient(
+                135.,
+                linear_color_stop(palette.ambient_a, 0.0),
+                linear_color_stop(palette.ambient_b, 1.0),
+            ))
             .into_any_element(),
     )
 }

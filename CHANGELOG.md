@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+## [0.6.76] - 2026-12-19
+
+- feat(ui): 移除液态玻璃背景硬边圆圈并重构高通透光学玻璃材质
+
+变更文件：新增 0、修改 6、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/kit.rs`
+- 修改 `crates/ui/src/theme.rs`
+
 ## [0.6.75] - 2026-12-19
 
 - fix(ui): 提高分段滑块移动时的明度对比
