@@ -3,11 +3,13 @@
 mod retry;
 use crate::{
     target::{self, TargetError},
-    transfer::{HttpClient, Prepared, TransferError, TransferReport},
+    transfer::{HttpClient, Prepared, TransferError, TransferReport, routing::NetworkPolicy},
     writer::{Position, Run, WriteError},
 };
 use TaskState::*;
-pub use rainfall_domain::{LocalFile, Priority, Segment, TaskRecord, TaskState};
+pub use rainfall_domain::{
+    LocalFile, Priority, RouteOverride, RouteTrace, RouteTransport, Segment, TaskRecord, TaskState,
+};
 use rainfall_domain::{SegmentMap, TaskStateMachine};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -75,12 +77,14 @@ impl Spec {
 
 #[derive(Debug)]
 enum Command {
-    Create(Spec, Priority),
+    Create(Spec, Priority, RouteOverride),
     Remove(i64, Option<i64>),
     Parallel(u8),
     Connections(u8),
     Retries(u8),
     Rate(Option<i64>, i64),
+    Network(Box<NetworkPolicy>),
+    Route(i64, RouteOverride),
     Resume(i64, bool),
 }
 
@@ -109,13 +113,33 @@ fn send<T>(tx: &mpsc::Sender<T>, cmd: T) -> Result<(), Fault> {
 
 impl Handle {
     pub fn create(&self, spec: Spec) -> Result<(), Fault> {
-        self.create_with_priority(spec, Priority::Normal)
+        self.create_with_route(spec, Priority::Normal, RouteOverride::Auto)
     }
     pub fn create_with_priority(&self, spec: Spec, priority: Priority) -> Result<(), Fault> {
+        self.create_with_route(spec, priority, RouteOverride::Auto)
+    }
+    pub fn create_with_route(
+        &self,
+        spec: Spec,
+        priority: Priority,
+        route_override: RouteOverride,
+    ) -> Result<(), Fault> {
         if !spec.valid() {
             return Err(Fault::Invalid);
         }
-        send(&self.commands, Command::Create(spec, priority))
+        send(
+            &self.commands,
+            Command::Create(spec, priority, route_override),
+        )
+    }
+    pub fn set_network_policy(&self, policy: NetworkPolicy) -> Result<(), Fault> {
+        if policy.validate().is_err() {
+            return Err(Fault::Invalid);
+        }
+        send(&self.commands, Command::Network(Box::new(policy)))
+    }
+    pub fn set_route_override(&self, id: i64, route_override: RouteOverride) -> Result<(), Fault> {
+        send(&self.commands, Command::Route(id, route_override))
     }
     pub fn set_rate(&self, id: Option<i64>, rate: i64) -> Result<(), Fault> {
         if rate < 0 {
@@ -267,8 +291,34 @@ impl Inbox {
         retry_limit: u8,
         rate: i64,
     ) {
+        self.run_configured_with_network(
+            store,
+            limit,
+            parallel,
+            retry_limit,
+            rate,
+            NetworkPolicy::default(),
+        )
+        .await
+    }
+
+    /// 在调度首个任务前同时注入持久化的分流与镜像策略（ADR-031）。
+    pub async fn run_configured_with_network(
+        self,
+        store: Result<impl TaskStore, Fault>,
+        limit: u8,
+        parallel: usize,
+        retry_limit: u8,
+        rate: i64,
+        policy: NetworkPolicy,
+    ) {
         let events = self.events.clone();
         let result = async {
+            let effective_policy = if policy.validate().is_ok() {
+                policy
+            } else {
+                NetworkPolicy::default()
+            };
             let mut scheduler = Scheduler {
                 store: store?,
                 inbox: self,
@@ -281,7 +331,9 @@ impl Inbox {
                 retry_limit,
                 budgets: HashMap::new(),
                 limit,
-                client: Arc::new(HttpClient::new().map_err(|_| Fault::Worker)?),
+                client: Arc::new(
+                    HttpClient::with_policy(effective_policy).map_err(|_| Fault::Worker)?,
+                ),
             };
             scheduler.client.limiter().set(None, rate.max(0));
             scheduler.restore()?;
@@ -395,11 +447,33 @@ impl<S: TaskStore> Scheduler<S> {
                 self.parallel = usize::from(count);
                 Ok(())
             }
-            Command::Create(spec, priority) => {
+            Command::Network(policy) => {
+                if self.client.set_network_policy(*policy).is_err() {
+                    let _ = self.inbox.events.send(Event::Error(Fault::Invalid));
+                }
+                Ok(())
+            }
+            Command::Route(id, route_override) => {
+                let Some(mut t) = self.tasks.get(&id).cloned() else {
+                    return Ok(());
+                };
+                if matches!(t.state, Queued | Paused | Failed) {
+                    t.route_override = route_override;
+                    // 仅在尚未落盘（0 字节）时清空旧路线，以便下次探测应用新覆盖策略；
+                    // 已有本地断点文件时保留 source_url 锁源不跨源混写。
+                    if t.path.is_none() {
+                        t.route = None;
+                    }
+                    self.commit(t, false)?;
+                }
+                Ok(())
+            }
+            Command::Create(spec, priority, route_override) => {
                 self.last_id = self.last_id.checked_add(1).ok_or(Fault::Storage)?;
                 let id = self.last_id;
                 let mut t = TaskRecord::queued(id, now(), spec.url, spec.directory, spec.name);
                 t.priority = priority;
+                t.route_override = route_override;
                 if !spec.immediate {
                     transition(&mut t, Paused)
                 }
@@ -431,6 +505,7 @@ impl<S: TaskStore> Scheduler<S> {
                     t.identity = None;
                     t.final_url = None;
                     t.validator = None;
+                    t.route = None;
                     t.segments = SegmentMap::unknown();
                 }
                 t.error = None;
@@ -577,6 +652,7 @@ impl<S: TaskStore> Scheduler<S> {
                 t.final_url = info.final_url;
                 t.segments = info.segments;
                 t.validator = info.validator;
+                t.route = info.route;
                 if !stopping {
                     let count = t.segments.rows().len();
                     let checkpoint = t.clone();

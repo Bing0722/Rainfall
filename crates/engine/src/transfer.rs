@@ -8,10 +8,15 @@ use crate::{
     SegmentPlanner,
     writer::{MAX_BLOCK, Position, Run, WriteError, Writer},
 };
-use rainfall_domain::SegmentMap;
+use rainfall_domain::{RouteOverride, RouteTransport, SegmentMap};
 pub use range::Resume;
 use reqwest::{Client, Response, StatusCode, Url, header, redirect, retry};
-use std::{fs::File, time::Duration};
+use routing::{HopDecision, NetworkPolicy, ProxyMode};
+use std::{
+    fs::File,
+    sync::{Arc, RwLock},
+    time::Duration,
+};
 use thiserror::Error;
 use tokio::time::timeout;
 
@@ -96,11 +101,19 @@ impl From<reqwest::Error> for TransferError {
     }
 }
 
-/// Reuse the pool across runs. Only the scheduler may initiate another attempt.
+struct Pool {
+    policy: NetworkPolicy,
+    /// 显式禁用系统与环境代理的直连连接池。
+    direct: Client,
+    /// 遵循当前网络策略（系统代理 / 手动 HTTP·SOCKS5 / 全局直连）的代理连接池。
+    proxied: Client,
+}
+
+/// 复用直连与代理双连接池（ADR-031）；只有调度器有权发起新一轮尝试。
 #[derive(Clone)]
 pub struct HttpClient(
-    Client,
-    std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, Host>>>,
+    Arc<RwLock<Pool>>,
+    Arc<tokio::sync::Mutex<std::collections::HashMap<String, Host>>>,
     Limiter,
 );
 
@@ -127,46 +140,128 @@ fn retry_after(response: &Response) -> Duration {
         .unwrap_or(Duration::from_secs(1))
 }
 
+fn configure_builder(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    builder
+        .user_agent(concat!("Rainfall/", env!("CARGO_PKG_VERSION")))
+        .redirect(redirect::Policy::none())
+        .retry(retry::never())
+        .connect_timeout(CONNECT)
+        .no_gzip()
+        .no_brotli()
+        .no_deflate()
+        .no_zstd()
+}
+
+fn build_proxied_client(policy: &NetworkPolicy) -> Result<Client, TransferError> {
+    match policy.proxy_mode {
+        ProxyMode::Direct => Ok(configure_builder(Client::builder().no_proxy()).build()?),
+        ProxyMode::System => Ok(configure_builder(Client::builder()).build()?),
+        ProxyMode::Manual => {
+            routing::validate_proxy_url(&policy.proxy_url)
+                .map_err(|_| TransferError::InvalidUrl)?;
+            let proxy = reqwest::Proxy::all(policy.proxy_url.trim())
+                .map_err(|_| TransferError::InvalidUrl)?;
+            Ok(configure_builder(Client::builder().no_proxy().proxy(proxy)).build()?)
+        }
+    }
+}
+
 impl HttpClient {
     pub(crate) fn limiter(&self) -> &Limiter {
         &self.2
     }
+
     pub fn new() -> Result<Self, TransferError> {
-        Self::build(Client::builder())
+        Self::with_policy(NetworkPolicy::default())
     }
 
-    fn build(builder: reqwest::ClientBuilder) -> Result<Self, TransferError> {
+    pub fn with_policy(policy: NetworkPolicy) -> Result<Self, TransferError> {
+        policy.validate().map_err(|_| TransferError::InvalidUrl)?;
+        let direct = configure_builder(Client::builder().no_proxy()).build()?;
+        let proxied = build_proxied_client(&policy)?;
         Ok(Self(
-            builder
-                .user_agent(concat!("Rainfall/", env!("CARGO_PKG_VERSION")))
-                .redirect(redirect::Policy::none())
-                .retry(retry::never())
-                .connect_timeout(CONNECT)
-                .no_gzip()
-                .no_brotli()
-                .no_deflate()
-                .no_zstd()
-                .build()?,
+            Arc::new(RwLock::new(Pool {
+                policy,
+                direct,
+                proxied,
+            })),
+            Default::default(),
+            Limiter::default(),
+        ))
+    }
+
+    /// 热更新网络分流与镜像策略；已发出的连接继续使用原有句柄，后续新请求立刻切换。
+    pub fn set_network_policy(&self, policy: NetworkPolicy) -> Result<(), TransferError> {
+        policy.validate().map_err(|_| TransferError::InvalidUrl)?;
+        let proxied = build_proxied_client(&policy)?;
+        if let Ok(mut guard) = self.0.write() {
+            guard.policy = policy;
+            guard.proxied = proxied;
+        }
+        Ok(())
+    }
+
+    pub fn network_policy(&self) -> NetworkPolicy {
+        self.0
+            .read()
+            .map(|guard| guard.policy.clone())
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    fn build(builder: reqwest::ClientBuilder) -> Result<Self, TransferError> {
+        let client = configure_builder(builder).build()?;
+        let policy = NetworkPolicy {
+            proxy_mode: ProxyMode::Direct,
+            ..NetworkPolicy::default()
+        };
+        Ok(Self(
+            Arc::new(RwLock::new(Pool {
+                policy,
+                direct: client.clone(),
+                proxied: client,
+            })),
             Default::default(),
             Limiter::default(),
         ))
     }
 
     pub async fn open_full(&self, address: &str) -> Result<FullResponse, TransferError> {
-        let response = self.request(address, reqwest::Method::GET, None).await?;
+        let (full, _) = self.open_full_routed(address, RouteOverride::Auto).await?;
+        Ok(full)
+    }
+
+    pub(super) async fn open_full_routed(
+        &self,
+        address: &str,
+        task_override: RouteOverride,
+    ) -> Result<(FullResponse, HopDecision), TransferError> {
+        let (response, hop) = self
+            .request_routed(address, reqwest::Method::GET, None, task_override)
+            .await?;
         if response.status() != StatusCode::OK {
             return Err(TransferError::Status(response.status()));
         }
-        FullResponse::validate(response, self.2.clone())
+        Ok((FullResponse::validate(response, self.2.clone())?, hop))
     }
 
-    async fn request(
+    pub(super) async fn request_routed(
         &self,
         address: &str,
         method: reqwest::Method,
         range: Option<(&str, Option<&str>)>,
-    ) -> Result<Response, TransferError> {
+        task_override: RouteOverride,
+    ) -> Result<(Response, HopDecision), TransferError> {
         let mut url = Url::parse(address).map_err(|_| TransferError::InvalidUrl)?;
+        // 仅在发请求前极短持读锁复制策略与连接池句柄，绝不跨 `.await` 持锁。
+        let (policy, direct, proxied) = {
+            let guard = self.0.read().map_err(|_| TransferError::InvalidResponse)?;
+            (
+                guard.policy.clone(),
+                guard.direct.clone(),
+                guard.proxied.clone(),
+            )
+        };
         let mut previous = None;
         for _ in 0..=MAX_REDIRECTS {
             if !matches!(url.scheme(), "http" | "https")
@@ -176,8 +271,14 @@ impl HttpClient {
                 return Err(TransferError::InvalidUrl);
             }
             url.set_fragment(None);
-            let mut request = self
-                .0
+            // 手动跟进的每一跳（含 302 跳转至独立 CDN）都独立执行分流裁决。
+            let hop = policy.decide_hop(&url, task_override);
+            let client = if matches!(hop.transport, RouteTransport::Direct) {
+                &direct
+            } else {
+                &proxied
+            };
+            let mut request = client
                 .request(method.clone(), url.clone())
                 .header(header::ACCEPT_ENCODING, "identity");
             if let Some((bytes, validator)) = range {
@@ -190,11 +291,11 @@ impl HttpClient {
                 request = request.header(header::REFERER, referer);
             }
             let host = url.host_str().ok_or(TransferError::InvalidUrl)?.to_owned();
-            let policy = self.1.lock().await.entry(host.clone()).or_default().clone();
-            let permit: std::sync::Arc<dyn Send + Sync> = if policy.until.is_some() {
-                std::sync::Arc::new(policy.gate.write_owned().await)
+            let host_policy = self.1.lock().await.entry(host.clone()).or_default().clone();
+            let permit: Arc<dyn Send + Sync> = if host_policy.until.is_some() {
+                Arc::new(host_policy.gate.write_owned().await)
             } else {
-                std::sync::Arc::new(policy.gate.read_owned().await)
+                Arc::new(host_policy.gate.read_owned().await)
             };
             if let Some(remaining) = self
                 .1
@@ -216,8 +317,8 @@ impl HttpClient {
                     .checked_add(delay)
                     .ok_or(TransferError::InvalidResponse)?;
                 let mut hosts = self.1.lock().await;
-                let policy = hosts.entry(host).or_default();
-                policy.until = Some(policy.until.map_or(until, |old| old.max(until)));
+                let host_policy = hosts.entry(host).or_default();
+                host_policy.until = Some(host_policy.until.map_or(until, |old| old.max(until)));
                 return Err(TransferError::Throttled(delay));
             }
             match response.status() {
@@ -241,7 +342,7 @@ impl HttpClient {
                     };
                     url = target;
                 }
-                _ => return Ok(response),
+                _ => return Ok((response, hop)),
             }
         }
         Err(TransferError::TooManyRedirects)

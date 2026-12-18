@@ -11,16 +11,35 @@ pub(crate) enum Prepared {
     Ranges { client: HttpClient, limit: usize },
 }
 
+/// 0 字节首次探测时哪些镜像错误允许安全回退到下一个候选源或原始源站。
+fn can_fallback_mirror(error: &TransferError) -> bool {
+    match error {
+        TransferError::Timeout
+        | TransferError::Network(_)
+        | TransferError::InvalidResponse
+        | TransferError::TooManyRedirects
+        | TransferError::Throttled(_) => true,
+        TransferError::Status(s) => {
+            matches!(s.as_u16(), 403 | 404 | 410 | 429 | 500..=599)
+        }
+        _ => false,
+    }
+}
+
 impl HttpClient {
     pub(crate) async fn prepare(
         &self,
         t: &mut TaskRecord,
         limit: u8,
     ) -> Result<(Prepared, String, String), TransferError> {
-        let proof = self.probe(&t.url).await?;
+        let policy = self.network_policy();
         let planner = SegmentPlanner::new(limit);
+
+        // 铁律：已有本地断点文件（>0 字节续传路径）严格锁定原有源站，绝不静默跨源切换镜像。
         if t.path.is_some() {
-            let p = proof.as_ref().ok_or(TransferError::Restart)?;
+            let source = t.active_source_url().to_owned();
+            let proof = self.probe_routed(&source, t.route_override).await?;
+            let p = proof.ok_or(TransferError::Restart)?;
             if t.final_url.as_deref() != Some(p.url.as_str())
                 || t.validator.as_ref() != Some(&p.token)
                 || t.segments.total() != Some(p.total)
@@ -28,35 +47,125 @@ impl HttpClient {
             {
                 return Err(TransferError::Restart);
             }
-        } else if let Some(p) = &proof {
-            t.segments = planner
-                .plan(Some(p.total), true, true)
-                .map_err(|_| TransferError::InvalidResponse)?;
-        }
-        let (prepared, url, headers) = if t.path.is_some() || t.segments.rows().len() > 1 {
-            let p = proof.ok_or(TransferError::Restart)?;
+            let existing_mirror = t.route.as_ref().and_then(|r| r.mirror_name.clone());
+            let existing_fallback = t.route.as_ref().is_some_and(|r| r.mirror_fallback);
+            let candidate = routing::RouteCandidate {
+                url: Url::parse(&source).map_err(|_| TransferError::InvalidUrl)?,
+                mirror_name: existing_mirror,
+            };
+            t.route = Some(policy.build_trace(&candidate, &p.url, &p.hop, existing_fallback));
             t.final_url = Some(p.url.to_string());
             t.validator = Some(p.token);
+            let tail = p
+                .url
+                .path()
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            let disposition = p
+                .headers
+                .get(header::CONTENT_DISPOSITION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
+            return Ok((
+                Prepared::Ranges {
+                    client: self.clone(),
+                    limit: limit.clamp(1, 6) as usize,
+                },
+                disposition,
+                tail,
+            ));
+        }
+
+        // 0 字节新任务 / 重新下载：按优先级依次尝试已启用镜像，镜像探测失败自动回退下一候选直至原站。
+        let origin = Url::parse(&t.url).map_err(|_| TransferError::InvalidUrl)?;
+        let candidates = policy.resolve_candidates(&origin, t.route_override);
+        let mut mirror_fallback = false;
+        let mut last_error = TransferError::InvalidUrl;
+
+        for candidate in candidates {
+            let is_mirror = candidate.mirror_name.is_some();
+            match self
+                .prepare_fresh_candidate(t, &planner, limit, &policy, &candidate, mirror_fallback)
+                .await
+            {
+                Ok(ready) => return Ok(ready),
+                Err(err) if is_mirror && can_fallback_mirror(&err) => {
+                    eprintln!(
+                        "app.probe id={} mirror={} fallback=true err={err}",
+                        t.id,
+                        candidate.mirror_name.as_deref().unwrap_or_default()
+                    );
+                    mirror_fallback = true;
+                    last_error = err;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        Err(last_error)
+    }
+
+    async fn prepare_fresh_candidate(
+        &self,
+        t: &mut TaskRecord,
+        planner: &SegmentPlanner,
+        limit: u8,
+        policy: &NetworkPolicy,
+        candidate: &routing::RouteCandidate,
+        mirror_fallback: bool,
+    ) -> Result<(Prepared, String, String), TransferError> {
+        let address = candidate.url.as_str();
+        let proof = self.probe_routed(address, t.route_override).await?;
+        let planned = if let Some(p) = &proof {
+            Some(
+                planner
+                    .plan(Some(p.total), true, true)
+                    .map_err(|_| TransferError::InvalidResponse)?,
+            )
+        } else {
+            None
+        };
+        let (prepared, url, headers, hop, segments, validator) = if let Some(segments) = planned
+            && segments.rows().len() > 1
+        {
+            let p = proof.ok_or(TransferError::Restart)?;
             (
                 Prepared::Ranges {
                     client: self.clone(),
-
                     limit: limit.clamp(1, 6) as usize,
                 },
                 p.url,
                 p.headers,
+                p.hop,
+                segments,
+                Some(p.token),
             )
         } else {
-            let full = self.single_with_proof(&t.url, None, proof).await?;
-            t.segments = planner
+            let (full, hop) = self
+                .single_with_proof_routed(address, None, proof, t.route_override)
+                .await?;
+            let segments = planner
                 .plan(full.total(), false, false)
                 .map_err(|_| TransferError::InvalidResponse)?;
-            t.final_url = Some(full.final_url().to_string());
-            t.validator = full.validator().map(str::to_owned);
             let url = full.final_url().clone();
             let headers = full.headers().clone();
-            (Prepared::Single(full), url, headers)
+            let validator = full.validator().map(str::to_owned);
+            (
+                Prepared::Single(full),
+                url,
+                headers,
+                hop,
+                segments,
+                validator,
+            )
         };
+
+        t.segments = segments;
+        t.final_url = Some(url.to_string());
+        t.validator = validator;
+        t.route = Some(policy.build_trace(candidate, &url, &hop, mirror_fallback));
         let tail = url.path().rsplit('/').next().unwrap_or_default().to_owned();
         let disposition = headers
             .get(header::CONTENT_DISPOSITION)
@@ -175,11 +284,20 @@ impl HttpClient {
         let end = row.end.ok_or(TransferError::Restart)?;
         let mut offset = row.committed_offset;
 
+        let source = task.active_source_url();
         let mut reprobed = false;
         loop {
             let result = async {
-                let mut response = self
-                    .range_request(&task.url, &url, token, total, offset, end)
+                let (mut response, _) = self
+                    .range_request_routed(
+                        source,
+                        &url,
+                        token,
+                        total,
+                        offset,
+                        end,
+                        task.route_override,
+                    )
                     .await?;
                 while let Some(chunk) = timeout(IDLE, response.chunk())
                     .await
@@ -226,7 +344,10 @@ impl HttpClient {
                     return Err(TransferError::Restart);
                 }
                 reprobed = true;
-                let p = self.probe(&task.url).await?.ok_or(TransferError::Restart)?;
+                let p = self
+                    .probe_routed(source, task.route_override)
+                    .await?
+                    .ok_or(TransferError::Restart)?;
                 let copy = task.clone();
                 if p.url != url
                     || p.total != total

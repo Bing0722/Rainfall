@@ -6,6 +6,22 @@
 
 ## [Unreleased]
 
+## [0.6.59] - 2026-12-18
+
+- feat(engine): 接入双出口连接池、0 字节镜像失败回退与调度器分流命令
+
+变更文件：新增 0、修改 9、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/engine/src/scheduler.rs`
+- 修改 `crates/engine/src/transfer.rs`
+- 修改 `crates/engine/src/transfer/parallel.rs`
+- 修改 `crates/engine/src/transfer/range.rs`
+- 修改 `crates/engine/src/transfer/tests.rs`
+
 ## [0.6.58] - 2026-12-18
 
 - feat(engine): 实现域名分流路由器、镜像站重写引擎并启用 SOCKS5 代理支持

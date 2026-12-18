@@ -14,6 +14,7 @@ pub(super) struct Proof {
     pub total: i64,
     pub token: String,
     pub headers: HeaderMap,
+    pub hop: HopDecision,
 }
 
 fn single(headers: &HeaderMap, key: HeaderName) -> Option<&str> {
@@ -87,17 +88,26 @@ fn range_total(response: &Response, start: i64, end: i64) -> Option<i64> {
 }
 
 impl HttpClient {
-    pub(super) async fn probe(&self, address: &str) -> Result<Option<Proof>, TransferError> {
+    pub(super) async fn probe_routed(
+        &self,
+        address: &str,
+        task_override: RouteOverride,
+    ) -> Result<Option<Proof>, TransferError> {
         if let Ok(Err(e @ TransferError::Throttled(_))) = timeout(
             Duration::from_secs(3),
-            self.request(address, Method::HEAD, None),
+            self.request_routed(address, Method::HEAD, None, task_override),
         )
         .await
         {
             return Err(e);
         }
-        let response = self
-            .request(address, Method::GET, Some(("bytes=0-0", None)))
+        let (response, hop) = self
+            .request_routed(
+                address,
+                Method::GET,
+                Some(("bytes=0-0", None)),
+                task_override,
+            )
             .await?;
         match response.status().as_u16() {
             401 | 403 | 404 | 407 | 410 | 429 | 500..=599 => {
@@ -112,6 +122,7 @@ impl HttpClient {
                 total,
                 token: token.to_owned(),
                 headers: response.headers().clone(),
+                hop,
             }))
     }
 
@@ -120,18 +131,22 @@ impl HttpClient {
         address: &str,
         resume: Option<Resume<'_>>,
     ) -> Result<FullResponse, TransferError> {
-        let proof = self.probe(address).await?;
-        self.single_with_proof(address, resume, proof).await
+        let proof = self.probe_routed(address, RouteOverride::Auto).await?;
+        let (full, _) = self
+            .single_with_proof_routed(address, resume, proof, RouteOverride::Auto)
+            .await?;
+        Ok(full)
     }
 
-    pub(super) async fn single_with_proof(
+    pub(super) async fn single_with_proof_routed(
         &self,
         address: &str,
         resume: Option<Resume<'_>>,
         proof: Option<Proof>,
-    ) -> Result<FullResponse, TransferError> {
+        task_override: RouteOverride,
+    ) -> Result<(FullResponse, HopDecision), TransferError> {
         let Some(old) = resume else {
-            let mut full = self.open_full(address).await?;
+            let (mut full, hop) = self.open_full_routed(address, task_override).await?;
             if let Some(Proof {
                 url,
                 total: n,
@@ -144,7 +159,7 @@ impl HttpClient {
             {
                 full.validator = Some(token);
             }
-            return Ok(full);
+            return Ok((full, hop));
         };
         let Some(Proof {
             url,
@@ -163,27 +178,31 @@ impl HttpClient {
         {
             return Err(TransferError::Restart);
         }
-        let response = match self
-            .range_request(address, &url, &token, n, old.offset, n)
+        let (response, hop) = match self
+            .range_request_routed(address, &url, &token, n, old.offset, n, task_override)
             .await
         {
             Err(TransferError::Status(StatusCode::RANGE_NOT_SATISFIABLE)) => {
-                self.probe(address).await?;
+                self.probe_routed(address, task_override).await?;
                 return Err(TransferError::Restart);
             }
             result => result?,
         };
-        Ok(FullResponse {
-            final_url: Box::new(url),
-            response,
-            limiter: self.2.clone(),
-            total: Some(n),
-            offset: old.offset,
-            validator: Some(token),
-        })
+        Ok((
+            FullResponse {
+                final_url: Box::new(url),
+                response,
+                limiter: self.2.clone(),
+                total: Some(n),
+                offset: old.offset,
+                validator: Some(token),
+            },
+            hop,
+        ))
     }
 
-    pub(super) async fn range_request(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn range_request_routed(
         &self,
         address: &str,
         url: &Url,
@@ -191,10 +210,16 @@ impl HttpClient {
         n: i64,
         start: i64,
         end: i64,
-    ) -> Result<Response, TransferError> {
+        task_override: RouteOverride,
+    ) -> Result<(Response, HopDecision), TransferError> {
         let bytes = format!("bytes={start}-{}", end - 1);
-        let response = self
-            .request(address, Method::GET, Some((&bytes, Some(token))))
+        let (response, hop) = self
+            .request_routed(
+                address,
+                Method::GET,
+                Some((&bytes, Some(token))),
+                task_override,
+            )
             .await?;
         match response.status() {
             StatusCode::OK => return Err(TransferError::Restart),
@@ -207,7 +232,7 @@ impl HttpClient {
         {
             return Err(TransferError::Restart);
         }
-        Ok(response)
+        Ok((response, hop))
     }
 }
 
