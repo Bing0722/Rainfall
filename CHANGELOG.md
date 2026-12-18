@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [0.6.68] - 2026-12-18
+
+- feat(app): 在主进程退出释放单实例锁后接力执行更新安装
+
+变更文件：新增 0、修改 5、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `src/main.rs`
+
 ## [0.6.67] - 2026-12-18
 
 - feat(app): 新增自更新校验下载器、纯 Rust ZIP 解压与重启替换脚本引擎

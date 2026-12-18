@@ -12,13 +12,23 @@ fn main() -> std::io::Result<()> {
     let Some(instance) = rainfall_app::instance::Instance::acquire(directory.as_deref())? else {
         return Ok(());
     };
+    // 清理上一次自更新残留的 .old 可执行文件备份与旧暂存脚本（ADR-032）。
+    rainfall_app::cleanup_stale_updates(directory.as_deref());
     let (session, controller, feed) = match directory {
         Some(path) if cfg!(feature = "lite") => rainfall::start_lite(path),
         standard => rainfall::start(standard),
     };
     #[cfg(windows)]
     let feed = instance.attach(feed);
+    let updater_controller = controller.clone();
     rainfall_ui::run(controller, feed);
     session.shutdown();
+    // 必须在排空写入、关闭 SQLite 并释放单实例命名管道后再拉起更新接力脚本，
+    // 确保新版本启动时不会撞上即将退出的旧进程管道锁（ADR-032）。
+    #[cfg(windows)]
+    drop(instance);
+    if let Err(err) = updater_controller.apply_pending_update() {
+        eprintln!("app.updater: {err}");
+    }
     Ok(())
 }
