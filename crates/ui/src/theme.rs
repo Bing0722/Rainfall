@@ -394,6 +394,8 @@ pub struct Palette {
     pub input_bg: Hsla,
     /// 输入框悬停柔和描边。
     pub input_hover_border: Hsla,
+    /// 开关激活态底槽色（与白色滑块保持高对比度，防止深色主题下叠成白块）。
+    pub switch_checked: Hsla,
     /// 卡片与浮层用于计算磨砂/玻璃渐变的基准表面色。
     pub surface_card: Hsla,
     pub surface_elevated: Hsla,
@@ -1016,12 +1018,14 @@ pub fn compile_for_backdrop(seeds: Seeds, backdrop: Backdrop) -> (ThemeColor, Pa
     c.muted = track_rgb.to_hsla();
     c.slider_bar = track_rgb.to_hsla();
     c.slider_thumb = seeds.accent.to_hsla();
-    c.switch = track_rgb.to_hsla();
-    c.switch_thumb = if light {
-        Rgb::hex(0xffffff).to_hsla()
-    } else {
-        seeds.text.to_hsla()
-    };
+    // 关闭态开关轨道使用清晰可辨的微凹胶囊底，激活态使用独立的高饱和图表强调色，配纯白圆钮，
+    // 彻底解决深色主题下 `seeds.accent` 偏白导致白底白圆钮、难以分辨开关状态的问题。
+    c.switch = Rgb::mix(s.overlay, bg, if light { 0.28 } else { 0.24 }).to_hsla();
+    c.switch_thumb = Rgb::hex(0xffffff).to_hsla();
+    let mut switch_checked = seeds.chart.to_hsla();
+    switch_checked.s = switch_checked.s.max(0.68);
+    switch_checked.l = switch_checked.l.clamp(0.42, 0.48);
+    switch_checked.a = 1.0;
     c.skeleton = control_rgb.to_hsla();
 
     c.accent = selected_rgb.to_hsla();
@@ -1220,6 +1224,7 @@ pub fn compile_for_backdrop(seeds: Seeds, backdrop: Backdrop) -> (ThemeColor, Pa
         live_dot: success.to_hsla(),
         input_bg,
         input_hover_border: input_hover_rgb.to_hsla(),
+        switch_checked,
         surface_card: card_rgb.to_hsla(),
         surface_elevated: popover_rgb.to_hsla(),
         surface_control: control_rgb.to_hsla(),
@@ -1548,5 +1553,22 @@ mod tests {
             Seeds::decode_code("RF1-ZZZZZZ-73BDF5-303438-EEF5FB-A3ADBB"),
             Err(CodeError::InvalidFormat)
         );
+    }
+
+    #[test]
+    fn switches_keep_clear_thumb_and_track_contrast_in_all_presets() {
+        for preset in [Preset::Classic, Preset::Dark, Preset::Light] {
+            for backdrop in [Backdrop::Opaque, Backdrop::LiquidGlass] {
+                let (colors, palette) = compile_for_backdrop(preset.seeds(), backdrop);
+                assert!(
+                    (colors.switch_thumb.l - palette.switch_checked.l).abs() >= 0.40,
+                    "{preset:?}/{backdrop:?}: 激活态开关底槽与纯白滑块明度差不足，容易叠成一整块白"
+                );
+                assert!(
+                    (colors.switch_thumb.l - colors.switch.l).abs() >= 0.20,
+                    "{preset:?}/{backdrop:?}: 关闭态开关底槽与滑块明度差不足"
+                );
+            }
+        }
     }
 }

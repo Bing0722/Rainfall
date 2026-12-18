@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [0.6.77] - 2026-12-19
+
+- fix(ui): 修复深色主题下开关按钮过白失真问题并统一清晰激活态配色
+
+变更文件：新增 0、修改 7、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/kit.rs`
+- 修改 `crates/ui/src/pages.rs`
+- 修改 `crates/ui/src/theme.rs`
+
 ## [0.6.76] - 2026-12-19
 
 - feat(ui): 移除液态玻璃背景硬边圆圈并重构高通透光学玻璃材质

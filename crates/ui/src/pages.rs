@@ -5,7 +5,6 @@ use component::{
     kbd::Kbd,
     popover::Popover,
     scroll::ScrollableElement as _,
-    switch::Switch,
 };
 use rainfall_app::{
     MirrorKind, MirrorRule, NetworkPolicy, ProxyMode, SplitMode, format_rule_list, parse_rule_list,
@@ -1662,9 +1661,7 @@ impl Shell {
                                                 ),
                                         )
                                         .child(
-                                            Switch::new(id)
-                                                .small()
-                                                .checked(checked)
+                                            kit::styled_switch(id, checked, cx)
                                                 .accessibility_label(title)
                                                 .on_change(move |val, w, cx| on_toggle(val, w, cx)),
                                         )
@@ -1912,61 +1909,62 @@ impl Shell {
                                     )
                             });
                             // 卡片 2：镜像站加速与 0 字节回退
-                            let mirror_card =
-                                settings_card(|| {
-                                    hero::whisper_card(cx)
-                                .w_full()
-                                .px_4()
-                                .py_3()
-                                .gap_3()
-                                .child(
-                                    v_flex()
-                                        .gap_0p5()
-                                        .child(
-                                            div()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .child(t::NET_MIRROR_CARD_TITLE),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(muted)
-                                                .child(t::NET_MIRROR_CARD_HINT),
-                                        ),
-                                )
-                                .child(
-                                    v_flex()
-                                        .gap_2()
-                                        .pb_3()
-                                        .border_b_1()
-                                        .border_color(row_divider)
-                                        .child(
-                                            h_flex()
-                                                .justify_between()
-                                                .items_center()
-                                                .gap_3()
-                                                .child(
-                                                    v_flex()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .gap_0p5()
-                                                        .child(
-                                                            div()
-                                                                .text_sm()
-                                                                .font_weight(FontWeight::MEDIUM)
-                                                                .child(t::NET_MIRROR_HF_NAME),
+                            let mirror_card = settings_card(|| {
+                                hero::whisper_card(cx)
+                                    .w_full()
+                                    .px_4()
+                                    .py_3()
+                                    .gap_3()
+                                    .child(
+                                        v_flex()
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child(t::NET_MIRROR_CARD_TITLE),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .child(t::NET_MIRROR_CARD_HINT),
+                                            ),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .gap_2()
+                                            .pb_3()
+                                            .border_b_1()
+                                            .border_color(row_divider)
+                                            .child(
+                                                h_flex()
+                                                    .justify_between()
+                                                    .items_center()
+                                                    .gap_3()
+                                                    .child(
+                                                        v_flex()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .gap_0p5()
+                                                            .child(
+                                                                div()
+                                                                    .text_sm()
+                                                                    .font_weight(FontWeight::MEDIUM)
+                                                                    .child(t::NET_MIRROR_HF_NAME),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .text_color(muted)
+                                                                    .child(t::NET_MIRROR_HF_DESC),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        kit::styled_switch(
+                                                            "net-mirror-hf-switch",
+                                                            hf_enabled,
+                                                            cx,
                                                         )
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .text_color(muted)
-                                                                .child(t::NET_MIRROR_HF_DESC),
-                                                        ),
-                                                )
-                                                .child(
-                                                    Switch::new("net-mirror-hf-switch")
-                                                        .small()
-                                                        .checked(hf_enabled)
                                                         .accessibility_label(t::NET_MIRROR_HF_NAME)
                                                         .on_change(cx.listener(
                                                             |this, checked: &bool, w, cx| {
@@ -1978,72 +1976,76 @@ impl Shell {
                                                                 );
                                                             },
                                                         )),
-                                                ),
-                                        )
-                                        .child(
-                                            h_flex()
-                                                .gap_2()
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .font_family(mono_family.clone())
-                                                        .child(kit::styled_input(
-                                                            Input::new(
-                                                                &self.network.hf_mirror_input,
-                                                            )
-                                                            .small()
-                                                            .h_8(),
-                                                            cx,
-                                                        )),
-                                                )
-                                                .child(
-                                                    Button::new("net-save-hf-mirror")
-                                                        .outline()
-                                                        .small()
-                                                        .h_8()
-                                                        .px_3()
-                                                        .label(t::NET_APPLY)
-                                                        .on_click(cx.listener(|this, _, w, cx| {
-                                                            this.save_mirror_target(
-                                                                MirrorKind::ReplaceHost,
-                                                                w,
+                                                    ),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .gap_2()
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .font_family(mono_family.clone())
+                                                            .child(kit::styled_input(
+                                                                Input::new(
+                                                                    &self.network.hf_mirror_input,
+                                                                )
+                                                                .small()
+                                                                .h_8(),
                                                                 cx,
-                                                            );
-                                                        })),
-                                                ),
-                                        ),
-                                )
-                                .child(
-                                    v_flex()
-                                        .gap_2()
-                                        .child(
-                                            h_flex()
-                                                .justify_between()
-                                                .items_center()
-                                                .gap_3()
-                                                .child(
-                                                    v_flex()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .gap_0p5()
-                                                        .child(
-                                                            div()
-                                                                .text_sm()
-                                                                .font_weight(FontWeight::MEDIUM)
-                                                                .child(t::NET_MIRROR_GH_NAME),
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        Button::new("net-save-hf-mirror")
+                                                            .outline()
+                                                            .small()
+                                                            .h_8()
+                                                            .px_3()
+                                                            .label(t::NET_APPLY)
+                                                            .on_click(cx.listener(
+                                                                |this, _, w, cx| {
+                                                                    this.save_mirror_target(
+                                                                        MirrorKind::ReplaceHost,
+                                                                        w,
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            )),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .gap_2()
+                                            .child(
+                                                h_flex()
+                                                    .justify_between()
+                                                    .items_center()
+                                                    .gap_3()
+                                                    .child(
+                                                        v_flex()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .gap_0p5()
+                                                            .child(
+                                                                div()
+                                                                    .text_sm()
+                                                                    .font_weight(FontWeight::MEDIUM)
+                                                                    .child(t::NET_MIRROR_GH_NAME),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .text_color(muted)
+                                                                    .child(t::NET_MIRROR_GH_DESC),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        kit::styled_switch(
+                                                            "net-mirror-gh-switch",
+                                                            gh_enabled,
+                                                            cx,
                                                         )
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .text_color(muted)
-                                                                .child(t::NET_MIRROR_GH_DESC),
-                                                        ),
-                                                )
-                                                .child(
-                                                    Switch::new("net-mirror-gh-switch")
-                                                        .small()
-                                                        .checked(gh_enabled)
                                                         .accessibility_label(t::NET_MIRROR_GH_NAME)
                                                         .on_change(cx.listener(
                                                             |this, checked: &bool, w, cx| {
@@ -2055,43 +2057,45 @@ impl Shell {
                                                                 );
                                                             },
                                                         )),
-                                                ),
-                                        )
-                                        .child(
-                                            h_flex()
-                                                .gap_2()
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .font_family(mono_family.clone())
-                                                        .child(kit::styled_input(
-                                                            Input::new(
-                                                                &self.network.gh_mirror_input,
-                                                            )
-                                                            .small()
-                                                            .h_8(),
-                                                            cx,
-                                                        )),
-                                                )
-                                                .child(
-                                                    Button::new("net-save-gh-mirror")
-                                                        .outline()
-                                                        .small()
-                                                        .h_8()
-                                                        .px_3()
-                                                        .label(t::NET_APPLY)
-                                                        .on_click(cx.listener(|this, _, w, cx| {
-                                                            this.save_mirror_target(
-                                                                MirrorKind::PrefixUrl,
-                                                                w,
+                                                    ),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .gap_2()
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .font_family(mono_family.clone())
+                                                            .child(kit::styled_input(
+                                                                Input::new(
+                                                                    &self.network.gh_mirror_input,
+                                                                )
+                                                                .small()
+                                                                .h_8(),
                                                                 cx,
-                                                            );
-                                                        })),
-                                                ),
-                                        ),
-                                )
-                                });
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        Button::new("net-save-gh-mirror")
+                                                            .outline()
+                                                            .small()
+                                                            .h_8()
+                                                            .px_3()
+                                                            .label(t::NET_APPLY)
+                                                            .on_click(cx.listener(
+                                                                |this, _, w, cx| {
+                                                                    this.save_mirror_target(
+                                                                        MirrorKind::PrefixUrl,
+                                                                        w,
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            )),
+                                                    ),
+                                            ),
+                                    )
+                            });
                             // 卡片 3：实时下载路线测试器
                             let tester_card = settings_card(|| {
                                 hero::whisper_card(cx)

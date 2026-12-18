@@ -17,7 +17,7 @@ use gpui_kit::{
     assets::IconName as Glyph,
     component::{
         ActiveTheme as _, Icon, Sizable as _, h_flex, hover_card::HoverCard, input::Input,
-        shimmer::ShimmerText, tag::Tag, v_flex,
+        shimmer::ShimmerText, switch::Switch, tag::Tag, v_flex,
     },
     div, linear_color_stop, linear_gradient,
     prelude::FluentBuilder as _,
@@ -114,6 +114,14 @@ pub fn styled_input(input: Input, cx: &App) -> Input {
         .bg(palette.input_bg)
         .rounded(palette.control_radius)
         .shadow_none()
+}
+
+/// 统一配色的开关控件：采用主题派生的饱和激活底槽配纯白滑块，避免深色主题下与浅色主强调色叠成白块。
+pub fn styled_switch(id: impl Into<ElementId>, checked: bool, cx: &App) -> Switch {
+    Switch::new(id)
+        .small()
+        .checked(checked)
+        .color(cx.global::<Palette>().switch_checked)
 }
 
 /// 在亚克力或液态玻璃材质下，于窗口根画布底层铺设满幅斜向光学天光晕染，彻底避免几何圆斑硬边，
