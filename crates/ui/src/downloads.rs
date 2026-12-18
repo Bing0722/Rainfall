@@ -1,9 +1,12 @@
 use super::*;
 use command::{ListAvailability, RowAvailability, RowCommand};
-use component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use component::progress::Progress;
+use component::scroll::Scrollbar;
 use component::tooltip::Tooltip;
+use component::v_virtual_list;
 use rainfall_app::Segment;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct SegmentSpan {
@@ -182,54 +185,7 @@ impl TableDelegate for Downloads {
         let Some(row) = self.list.row(index) else {
             return menu;
         };
-        let id = row.id();
-        let avail = RowAvailability::evaluate(true, Some(row));
-        let item = |label: &'static str, action: RowCommand| {
-            let shell = self.shell.clone();
-            PopupMenuItem::new(label)
-                .disabled(!avail.enabled(action))
-                .on_click(move |_, w, cx| {
-                    let shell = shell.clone();
-                    // Let the menu return focus before opening a confirmation dialog.
-                    w.defer(cx, move |w, cx| {
-                        let _ = shell.update(cx, |this, cx| this.run_row_action(id, action, w, cx));
-                    });
-                })
-        };
-        let current_route = row.route_override();
-        let route_item = |label: &'static str, mode: RouteOverride| {
-            let shell = self.shell.clone();
-            PopupMenuItem::new(label)
-                .checked(current_route == mode)
-                .disabled(!avail.set_route)
-                .on_click(move |_, w, cx| {
-                    let shell = shell.clone();
-                    w.defer(cx, move |w, cx| {
-                        let _ = shell.update(cx, |this, cx| this.set_task_route(id, mode, w, cx));
-                    });
-                })
-        };
-        use RowCommand::*;
-        menu.item(item(t::PAUSE, Pause).icon(Icon::new(Glyph::Pause)))
-            .item(item(avail.resume_label, Resume).icon(Icon::new(Glyph::Play)))
-            .when(avail.retry, |m| {
-                m.item(item(t::RETRY_NOW, Retry).icon(Icon::new(Glyph::RotateCw)))
-            })
-            .separator()
-            .item(route_item(t::ROUTE_OVERRIDE_MENU[0], RouteOverride::Auto))
-            .item(route_item(t::ROUTE_OVERRIDE_MENU[1], RouteOverride::Direct))
-            .item(route_item(t::ROUTE_OVERRIDE_MENU[2], RouteOverride::Proxy))
-            .separator()
-            .item(item(t::OPEN_FILE, Open).icon(Icon::new(Glyph::File)))
-            .item(item(t::REVEAL, Reveal))
-            .item(item(t::COPY_URL, CopyUrl))
-            .item(item(t::DETAILS, Details))
-            .separator()
-            .item(
-                item(t::REMOVE, Remove)
-                    .icon(Icon::new(Glyph::Trash))
-                    .danger(),
-            )
+        build_row_context_menu(row, &self.shell, menu)
     }
 
     fn columns_count(&self, _: &App) -> usize {
@@ -526,6 +482,63 @@ fn render_empty_stage(
         .into_any_element()
 }
 
+/// 表格行与双行任务卡片共用的右键上下文菜单，确保操作可用性与路线策略严格一致。
+fn build_row_context_menu(row: &Row, shell: &WeakEntity<Shell>, menu: PopupMenu) -> PopupMenu {
+    let id = row.id();
+    let avail = RowAvailability::evaluate(true, Some(row));
+    let item = |label: &'static str, action: RowCommand| {
+        let shell = shell.clone();
+        PopupMenuItem::new(label)
+            .disabled(!avail.enabled(action))
+            .on_click(move |_, w, cx| {
+                let shell = shell.clone();
+                // Let the menu return focus before opening a confirmation dialog.
+                w.defer(cx, move |w, cx| {
+                    let _ = shell.update(cx, |this, cx| this.run_row_action(id, action, w, cx));
+                });
+            })
+    };
+    let current_route = row.route_override();
+    let route_item = |label: &'static str, mode: RouteOverride| {
+        let shell = shell.clone();
+        PopupMenuItem::new(label)
+            .checked(current_route == mode)
+            .disabled(!avail.set_route)
+            .on_click(move |_, w, cx| {
+                let shell = shell.clone();
+                w.defer(cx, move |w, cx| {
+                    let _ = shell.update(cx, |this, cx| this.set_task_route(id, mode, w, cx));
+                });
+            })
+    };
+    use RowCommand::*;
+    menu.item(item(t::PAUSE, Pause).icon(Icon::new(Glyph::Pause)))
+        .item(item(avail.resume_label, Resume).icon(Icon::new(Glyph::Play)))
+        .when(avail.retry, |m| {
+            m.item(item(t::RETRY_NOW, Retry).icon(Icon::new(Glyph::RotateCw)))
+        })
+        .separator()
+        .item(route_item(t::ROUTE_OVERRIDE_MENU[0], RouteOverride::Auto))
+        .item(route_item(t::ROUTE_OVERRIDE_MENU[1], RouteOverride::Direct))
+        .item(route_item(t::ROUTE_OVERRIDE_MENU[2], RouteOverride::Proxy))
+        .separator()
+        .item(item(t::OPEN_FILE, Open).icon(Icon::new(Glyph::File)))
+        .item(item(t::REVEAL, Reveal))
+        .item(item(t::COPY_URL, CopyUrl))
+        .item(item(t::DETAILS, Details))
+        .separator()
+        .item(
+            item(t::REMOVE, Remove)
+                .icon(Icon::new(Glyph::Trash))
+                .danger(),
+        )
+}
+
+/// 根据密度档位返回双行任务卡片的固定虚拟插槽高度（所有卡片高度完全一致，供 `v_virtual_list` 精确视口裁剪）。
+pub(super) fn card_slot_height(density: usize, rem: Pixels) -> Pixels {
+    rem * [5.5, 6.1, 6.8][density.min(2)]
+}
+
 fn new_button(id: &'static str) -> Button {
     Button::new(id)
         .px_3()
@@ -759,6 +772,8 @@ impl Shell {
                     .child(if show_empty_card {
                         // 无可见任务时直接居中展示空态引导，避免空表上悬着一条孤立表头和底部滚动条。
                         render_empty_stage(loaded, failed, no_tasks, &query, &cx.weak_entity(), cx)
+                    } else if self.pages.list_style == 1 {
+                        self.render_card_list(w, cx)
                     } else {
                         div()
                             .id("downloads-table-stage")
@@ -1002,18 +1017,409 @@ impl Shell {
         });
     }
 
+    /// 渲染无表头「双行虚拟任务卡片」列表：第一行文件名/路线/状态与快捷操作，第二行分段进度条与紧凑遥测数据。
+    fn render_card_list(&self, w: &Window, cx: &Context<Self>) -> AnyElement {
+        let count = self.table.read(cx).delegate().list.count();
+        let slot_h = card_slot_height(self.pages.density, w.rem_size());
+        let sizes = Rc::new(vec![size(px(0.), slot_h); count]);
+        let shell = cx.weak_entity();
+        div()
+            .id("downloads-card-stage")
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .key_context("DataTable")
+            .track_focus(&self.card_focus)
+            .on_hover(cx.listener(|this, hovered: &bool, w, cx| {
+                if !*hovered && w.has_active_dialog(cx) {
+                    return;
+                }
+                let selected = this.selected(cx).map(|r| r.id());
+                this.table.update(cx, |table, cx| {
+                    if table.delegate_mut().list.set_freeze_sort(*hovered) {
+                        select(table, selected, cx);
+                        cx.notify();
+                    }
+                });
+            }))
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                let count = this.table.read(cx).delegate().list.count();
+                if count == 0 {
+                    return;
+                }
+                let current = this.table.read(cx).selected_row();
+                let next = match ev.keystroke.key.as_str() {
+                    "up" => Some(current.map_or(0, |ix| ix.saturating_sub(1))),
+                    "down" => Some(current.map_or(0, |ix| (ix + 1).min(count - 1))),
+                    "home" => Some(0),
+                    "end" => Some(count - 1),
+                    _ => None,
+                };
+                if let Some(ix) = next {
+                    this.table.update(cx, |table, cx| {
+                        table.set_selected_row(ix, cx);
+                    });
+                    this.card_scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+                    cx.notify();
+                }
+            }))
+            .child(
+                v_virtual_list(
+                    cx.entity(),
+                    "downloads-card-list",
+                    sizes,
+                    move |this, visible_range, _, cx| {
+                        let theme = cx.theme().clone();
+                        let palette = *cx.global::<theme::Palette>();
+                        let selected_ix = this.table.read(cx).selected_row();
+                        let table = this.table.read(cx);
+                        let list = &table.delegate().list;
+                        let normal_bg = if palette.backdrop.has_ambient_glow() {
+                            palette.surface(theme::SurfaceTier::Control).solid_bg
+                        } else {
+                            theme.group_box
+                        };
+                        let normal_border = theme.table_row_border;
+                        visible_range
+                            .map(|ix| {
+                                let Some(row) = list.row(ix).cloned() else {
+                                    return div().w_full().h(slot_h);
+                                };
+                                let id = row.id();
+                                let is_selected = selected_ix == Some(ix);
+                                let avail = RowAvailability::evaluate(this.ready, Some(&row));
+                                let state = row.state();
+                                let is_error = row.error().is_some()
+                                    || row.local() != rainfall_app::LocalFile::Normal
+                                    || state == TaskState::Failed;
+                                let (tone, icon) = if is_error {
+                                    (kit::Tone::Danger, Glyph::CircleAlert)
+                                } else {
+                                    match state {
+                                        TaskState::Queued => (kit::Tone::Warning, Glyph::Clock),
+                                        TaskState::Probing => (kit::Tone::Info, Glyph::Search),
+                                        TaskState::Downloading => {
+                                            (kit::Tone::Info, Glyph::ArrowDown)
+                                        }
+                                        TaskState::Pausing | TaskState::Paused => {
+                                            (kit::Tone::Neutral, Glyph::Pause)
+                                        }
+                                        TaskState::WaitingRetry => {
+                                            (kit::Tone::Warning, Glyph::RotateCw)
+                                        }
+                                        TaskState::Verifying => (kit::Tone::Accent, Glyph::Shield),
+                                        TaskState::Completed => (kit::Tone::Success, Glyph::Check),
+                                        TaskState::Failed => {
+                                            (kit::Tone::Danger, Glyph::CircleAlert)
+                                        }
+                                        TaskState::Canceled => (kit::Tone::Neutral, Glyph::X),
+                                    }
+                                };
+                                let (tone_fg, tone_bg) = kit::tone_colors(tone, cx);
+                                let route_info =
+                                    row.route().cloned().map(|trace| (trace, false)).or_else(
+                                        || {
+                                            this.controller
+                                                .preview_route(row.url(), row.route_override())
+                                                .map(|trace| (trace, true))
+                                        },
+                                    );
+                                let total_str = row
+                                    .total()
+                                    .map(list::bytes)
+                                    .unwrap_or_else(|| t::UNKNOWN.into());
+                                let size_metric = if state == TaskState::Completed {
+                                    total_str
+                                } else {
+                                    format!("{} / {total_str}", list::bytes(row.downloaded()))
+                                };
+                                let mut telemetry = vec![size_metric];
+                                if row.speed() > 0 {
+                                    telemetry.push(list::rate(row.speed()));
+                                }
+                                let eta = list::eta(&row);
+                                if eta != t::UNKNOWN {
+                                    telemetry.push(format!("{} {eta}", t::REMAINING));
+                                }
+                                let pct_str = row
+                                    .percent()
+                                    .map(|p| format!("{}%", p.floor() as u32))
+                                    .unwrap_or_else(|| list::bytes(row.downloaded()));
+                                let status_text = list.status(ix).unwrap_or_default();
+                                let row_open = row.clone();
+                                let row_reveal = row.clone();
+                                let row_menu = row.clone();
+                                let shell_menu = shell.clone();
+                                let card = v_flex()
+                                    .id(("task-card", id as u64))
+                                    .w_full()
+                                    .h_full()
+                                    .px_3p5()
+                                    .py_2()
+                                    .justify_between()
+                                    .gap_1p5()
+                                    .rounded(palette.control_radius)
+                                    .border_1()
+                                    .bg(if is_selected {
+                                        theme.table_active
+                                    } else {
+                                        normal_bg
+                                    })
+                                    .border_color(if is_selected {
+                                        theme.table_active_border
+                                    } else {
+                                        normal_border
+                                    })
+                                    .when(!is_selected, |el| el.hover(|s| s.bg(theme.table_hover)))
+                                    .on_click(cx.listener(move |this, ev: &ClickEvent, w, cx| {
+                                        this.table.update(cx, |table, cx| {
+                                            table.set_selected_row(ix, cx);
+                                        });
+                                        this.card_focus.focus(w, cx);
+                                        if ev.click_count() >= 2 {
+                                            open(&row_open, false, cx);
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(move |this, _, w, cx| {
+                                            this.table.update(cx, |table, cx| {
+                                                table.set_selected_row(ix, cx);
+                                            });
+                                            this.card_focus.focus(w, cx);
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(
+                                        // 第一行：状态图标 + 文件名 + 路线角标 | 状态胶囊 + 快捷动作 + 详情
+                                        h_flex()
+                                            .w_full()
+                                            .justify_between()
+                                            .items_center()
+                                            .gap_3()
+                                            .child(
+                                                h_flex()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(
+                                                        h_flex()
+                                                            .size_6()
+                                                            .flex_none()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .rounded(palette.control_radius)
+                                                            .bg(tone_bg)
+                                                            .child(
+                                                                Icon::new(icon)
+                                                                    .xsmall()
+                                                                    .text_color(tone_fg),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .truncate()
+                                                            .child(row.name().to_owned()),
+                                                    )
+                                                    .when_some(
+                                                        route_info,
+                                                        |title_row, (trace, predicted)| {
+                                                            title_row.child(
+                                                                kit::RouteBadge::new(
+                                                                    ("card-route", id as u64),
+                                                                    trace,
+                                                                )
+                                                                .origin_url(row.url().to_owned())
+                                                                .override_mode(row.route_override())
+                                                                .predicted(predicted),
+                                                            )
+                                                        },
+                                                    ),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .flex_none()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .child(
+                                                        kit::StatusPill::new(
+                                                            ("card-status", id as u64),
+                                                            status_text,
+                                                        )
+                                                        .tone(tone)
+                                                        .icon(icon)
+                                                        .pulse(state == TaskState::Downloading),
+                                                    )
+                                                    .when(avail.pause, |bar| {
+                                                        bar.child(
+                                                            Button::new(("card-pause", id as u64))
+                                                                .ghost()
+                                                                .small()
+                                                                .size_6()
+                                                                .icon(
+                                                                    Icon::new(Glyph::Pause)
+                                                                        .xsmall(),
+                                                                )
+                                                                .accessibility_label(t::PAUSE)
+                                                                .tooltip(t::PAUSE)
+                                                                .on_click(cx.listener(
+                                                                    move |this, _, w, cx| {
+                                                                        cx.stop_propagation();
+                                                                        this.run_row_action(
+                                                                            id,
+                                                                            RowCommand::Pause,
+                                                                            w,
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                )),
+                                                        )
+                                                    })
+                                                    .when(avail.resume || avail.retry, |bar| {
+                                                        let cmd = if avail.retry {
+                                                            RowCommand::Retry
+                                                        } else {
+                                                            RowCommand::Resume
+                                                        };
+                                                        let label = if avail.retry {
+                                                            t::RETRY_NOW
+                                                        } else {
+                                                            avail.resume_label
+                                                        };
+                                                        let btn_icon = if avail.retry {
+                                                            Glyph::RotateCw
+                                                        } else {
+                                                            Glyph::Play
+                                                        };
+                                                        bar.child(
+                                                            Button::new(("card-resume", id as u64))
+                                                                .ghost()
+                                                                .small()
+                                                                .size_6()
+                                                                .icon(Icon::new(btn_icon).xsmall())
+                                                                .accessibility_label(label)
+                                                                .tooltip(label)
+                                                                .on_click(cx.listener(
+                                                                    move |this, _, w, cx| {
+                                                                        cx.stop_propagation();
+                                                                        this.run_row_action(
+                                                                            id, cmd, w, cx,
+                                                                        );
+                                                                    },
+                                                                )),
+                                                        )
+                                                    })
+                                                    .when(avail.reveal, |bar| {
+                                                        bar.child(
+                                                            Button::new(("card-reveal", id as u64))
+                                                                .ghost()
+                                                                .small()
+                                                                .size_6()
+                                                                .icon(
+                                                                    Icon::new(Glyph::FolderOpen)
+                                                                        .xsmall(),
+                                                                )
+                                                                .accessibility_label(t::REVEAL)
+                                                                .tooltip(t::REVEAL)
+                                                                .on_click(move |_, _, cx| {
+                                                                    cx.stop_propagation();
+                                                                    open(&row_reveal, true, cx);
+                                                                }),
+                                                        )
+                                                    })
+                                                    .child(
+                                                        Button::new(("card-details", id as u64))
+                                                            .ghost()
+                                                            .small()
+                                                            .size_6()
+                                                            .icon(Icon::new(Glyph::Info).xsmall())
+                                                            .accessibility_label(t::DETAILS)
+                                                            .tooltip(t::DETAIL_HINT)
+                                                            .on_click(cx.listener(
+                                                                move |this, _, w, cx| {
+                                                                    cx.stop_propagation();
+                                                                    this.open_details(id, w, cx);
+                                                                },
+                                                            )),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        // 第二行：字节比例分段进度条 + 右侧等宽遥测数据
+                                        h_flex()
+                                            .w_full()
+                                            .items_center()
+                                            .gap_3()
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .child(render_segmented_bar(&row, false, cx)),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .flex_none()
+                                                    .items_center()
+                                                    .gap_2p5()
+                                                    .text_xs()
+                                                    .text_color(theme.secondary_foreground)
+                                                    .child(telemetry.join(" · "))
+                                                    .child(
+                                                        div()
+                                                            .w_10()
+                                                            .text_right()
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(theme.foreground)
+                                                            .child(pct_str),
+                                                    ),
+                                            ),
+                                    )
+                                    .context_menu(move |menu, _, _| {
+                                        build_row_context_menu(&row_menu, &shell_menu, menu)
+                                    });
+                                div().w_full().h(slot_h).px_3().py_1().child(card)
+                            })
+                            .collect::<Vec<_>>()
+                    },
+                )
+                .track_scroll(&self.card_scroll)
+                .size_full(),
+            )
+            .child(Scrollbar::vertical(&self.card_scroll).viewport_from_layout())
+            .into_any_element()
+    }
+
     pub(super) fn focus_downloads(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if w.has_active_dialog(cx) {
             return;
         }
         self.pages.current = 0;
-        self.table.update(cx, |table, cx| {
-            if table.selected_row().is_none() && table.delegate().list.count() > 0 {
-                table.set_selected_row(0, cx);
-                table.scroll_to_row(0, cx);
+        if self.pages.list_style == 1 {
+            let sel = self.table.update(cx, |table, cx| {
+                if table.selected_row().is_none() && table.delegate().list.count() > 0 {
+                    table.set_selected_row(0, cx);
+                }
+                table.selected_row()
+            });
+            if let Some(ix) = sel {
+                self.card_scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
             }
-            table.focus_handle(cx).focus(w, cx);
-        });
+            self.card_focus.focus(w, cx);
+        } else {
+            self.table.update(cx, |table, cx| {
+                if table.selected_row().is_none() && table.delegate().list.count() > 0 {
+                    table.set_selected_row(0, cx);
+                    table.scroll_to_row(0, cx);
+                }
+                table.focus_handle(cx).focus(w, cx);
+            });
+        }
         cx.notify();
     }
 
@@ -1278,7 +1684,9 @@ pub(super) fn open(row: &Row, reveal: bool, cx: &App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Segment, explorer_select_arg, normalize_win_path, segment_spans, widths};
+    use super::{
+        Segment, card_slot_height, explorer_select_arg, normalize_win_path, segment_spans, widths,
+    };
     use gpui_kit::px;
     use std::path::{Path, PathBuf};
 
@@ -1328,5 +1736,15 @@ mod tests {
         assert!((spans[1].weight - 0.2).abs() < 1e-6);
         assert!((spans[1].fill - 1.0).abs() < 1e-6);
         assert!(spans[1].complete);
+    }
+
+    #[test]
+    fn card_slot_height_scales_with_density() {
+        let rem = px(13.);
+        let compact = card_slot_height(0, rem);
+        let normal = card_slot_height(1, rem);
+        let cozy = card_slot_height(2, rem);
+        assert!(compact < normal && normal < cozy);
+        assert_eq!(card_slot_height(99, rem), cozy);
     }
 }

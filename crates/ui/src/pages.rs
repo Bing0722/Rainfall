@@ -21,7 +21,8 @@ pub(super) struct Pages {
     pub(super) current: usize,
     theme: usize,
     backdrop: usize,
-    density: usize,
+    pub(super) density: usize,
+    pub(super) list_style: usize,
     overview: usize,
     pub(super) toast_placement: usize,
     range: usize,
@@ -35,6 +36,7 @@ impl Pages {
             theme: p.theme,
             backdrop: p.backdrop,
             density: p.density,
+            list_style: p.list_style,
             overview: p.overview,
             toast_placement: p.toast_placement,
             ..Self::default()
@@ -513,6 +515,7 @@ impl Shell {
         let theme_ix = self.pages.theme;
         let backdrop_ix = self.pages.backdrop;
         let density_ix = self.pages.density;
+        let list_style_ix = self.pages.list_style;
         let overview_ix = self.pages.overview;
         let speed_ix = cx.global::<Limits>().speed;
 
@@ -536,6 +539,7 @@ impl Shell {
             let s_theme = shell.clone();
             let s_backdrop = shell.clone();
             let s_density = shell.clone();
+            let s_list_style = shell.clone();
             let s_overview = shell.clone();
             let s_speed = shell.clone();
             let s_open = shell.clone();
@@ -607,6 +611,23 @@ impl Shell {
                             let _ = s_density.update(cx, |this, cx| {
                                 this.pages.density = i;
                                 this.controller.configure(|p| p.density = i);
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element(),
+                ))
+                .child(group(
+                    t::LIST_STYLE,
+                    TabBar::new("quick-list-style")
+                        .segmented()
+                        .small()
+                        .children(t::LIST_STYLES)
+                        .selected_index(list_style_ix)
+                        .on_click(move |ix: &usize, _, cx| {
+                            let i = *ix;
+                            let _ = s_list_style.update(cx, |this, cx| {
+                                this.pages.list_style = i;
+                                this.controller.configure(|p| p.list_style = i);
                                 cx.notify();
                             });
                         })
@@ -1236,6 +1257,21 @@ impl Shell {
                                                 .on_click(cx.listener(|this, i: &usize, _, cx| {
                                                     this.pages.density = *i;
                                                     this.controller.configure(|p| p.density = *i);
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                    )
+                                    .child(
+                                        row(t::LIST_STYLE, false).child(
+                                            TabBar::new("list-style")
+                                                .segmented()
+                                                .small()
+                                                .children(t::LIST_STYLES)
+                                                .selected_index(self.pages.list_style)
+                                                .on_click(cx.listener(|this, i: &usize, _, cx| {
+                                                    this.pages.list_style = *i;
+                                                    this.controller
+                                                        .configure(|p| p.list_style = *i);
                                                     cx.notify();
                                                 })),
                                         ),

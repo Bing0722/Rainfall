@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.6.80] - 2026-12-19
+
+- feat(ui): 新增双行虚拟任务卡片视图并支持在设置中自由切换
+
+变更文件：新增 0、修改 8、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/pages.rs`
+
 ## [0.6.79] - 2026-12-19
 
 - feat(app): 新增下载列表视图模式配置（表格 / 双行任务卡片）

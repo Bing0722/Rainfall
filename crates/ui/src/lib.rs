@@ -265,6 +265,8 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
 
 struct Shell {
     focus: FocusHandle,
+    card_focus: FocusHandle,
+    card_scroll: component::VirtualListScrollHandle,
     search: Entity<InputState>,
     table: Entity<TableState<downloads::Downloads>>,
     draft: draft::Draft,
@@ -347,6 +349,8 @@ impl Shell {
         let network = pages::NetworkEditor::new(&prefs.network, window, cx);
         Self {
             focus,
+            card_focus: cx.focus_handle(),
+            card_scroll: component::VirtualListScrollHandle::new(),
             search,
             table,
             draft: draft::Draft::new(window, cx, controller.clone()),
