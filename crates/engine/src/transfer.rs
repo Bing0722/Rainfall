@@ -2,6 +2,7 @@
 mod parallel;
 pub(crate) use parallel::Prepared;
 mod range;
+pub mod routing;
 use crate::limiter::Limiter;
 use crate::{
     SegmentPlanner,

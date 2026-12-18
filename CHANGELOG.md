@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [0.6.58] - 2026-12-18
+
+- feat(engine): 实现域名分流路由器、镜像站重写引擎并启用 SOCKS5 代理支持
+
+变更文件：新增 1、修改 6、删除 0
+
+- 新增 `crates/engine/src/transfer/routing.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/engine/Cargo.toml`
+- 修改 `crates/engine/src/transfer.rs`
+
 ## [0.6.57] - 2026-12-18
 
 - feat(domain): 新增下载路线领域模型并支持 SQLite v1 到 v2 事务迁移
