@@ -27,6 +27,8 @@ pub struct Preferences {
     pub scale: u8,
     pub refresh_ms: u16,
     pub density: usize,
+    /// 下载列表视图模式：0 表格（默认）、1 双行任务卡片。
+    pub list_style: usize,
     pub overview: usize,
     /// 应用内 Toast 通知位置：0 左上、1 顶部居中、2 右上（默认）、3 左下、4 底部居中、5 右下。
     pub toast_placement: usize,
@@ -56,6 +58,7 @@ impl Default for Preferences {
             scale: 100,
             refresh_ms: 1000,
             density: 0,
+            list_style: 0,
             overview: 0,
             toast_placement: 2,
             parallel: 3,
@@ -92,6 +95,7 @@ impl Preferences {
             || !(80..=150).contains(&p.scale)
             || !REFRESH_INTERVALS.contains(&p.refresh_ms)
             || p.density > 2
+            || p.list_style > 1
             || p.overview > 2
             || p.toast_placement > 5
             || !(1..=10).contains(&p.parallel)
@@ -192,6 +196,7 @@ mod tests {
         p.font_size = 15;
         p.scale = 125;
         p.refresh_ms = 500;
+        p.list_style = 1;
         p.rate = RATES[3];
         p.keep = false;
         p.network.proxy_mode = rainfall_engine::transfer::routing::ProxyMode::Manual;
@@ -210,6 +215,7 @@ mod tests {
             "{",
             r#"{"version":2}"#,
             r#"{"version":1,"density":3}"#,
+            r#"{"version":1,"list_style":2}"#,
             r#"{"version":1,"theme":4}"#,
             r#"{"version":1,"backdrop":5}"#,
             r#"{"version":1,"toast_placement":6}"#,
