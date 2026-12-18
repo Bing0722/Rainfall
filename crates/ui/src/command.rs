@@ -58,7 +58,8 @@ impl RowAvailability {
             resume,
             retry: row.can_retry_now(),
             open: row.can_open(),
-            reveal: row.target().is_some(),
+            // 即使文件尚未落盘或已被移走，只要保存目录非空仍允许打开所在文件夹。
+            reveal: row.target().is_some() || !row.path().is_empty(),
             copy_url: !row.url().is_empty(),
             details: true,
             remove: row.can_remove(),

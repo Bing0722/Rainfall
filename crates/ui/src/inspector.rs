@@ -189,11 +189,9 @@ impl Shell {
             t::UNKNOWN.into()
         };
         let status_label = t::status(&row);
-        let clean_path = row
-            .path()
-            .strip_prefix(r"\\?\")
-            .unwrap_or(row.path())
-            .to_owned();
+        let clean_path = downloads::normalize_win_path(std::path::Path::new(row.path()))
+            .display()
+            .to_string();
         let raw_url = row.url().to_owned();
         let row_name = row.name().to_owned();
         let display_url = redact_url(&raw_url);
@@ -229,6 +227,7 @@ impl Shell {
             .unwrap_or_else(|| t::UNKNOWN.into());
         let open_row = row.clone();
         let reveal_row = row.clone();
+        let path_reveal_row = row.clone();
         let route_override = row.route_override();
         let route_info = row
             .route()
@@ -547,7 +546,55 @@ impl Shell {
                                     false,
                                     cx,
                                 ))
-                                .child(meta_row(t::LOCATION, clean_path, true, cx))
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .gap_3()
+                                        .items_start()
+                                        .text_xs()
+                                        .child(
+                                            div()
+                                                .w_24()
+                                                .flex_none()
+                                                .text_color(muted)
+                                                .child(t::LOCATION),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap_1()
+                                                .items_start()
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .text_color(theme.foreground)
+                                                        .font_family(theme.mono_font_family.clone())
+                                                        .child(clean_path),
+                                                )
+                                                .when(avail.reveal, |slot| {
+                                                    slot.child(
+                                                        Button::new((
+                                                            "insp-path-reveal",
+                                                            id as u64,
+                                                        ))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .icon(Icon::new(Glyph::FolderOpen))
+                                                        .tooltip(t::REVEAL)
+                                                        .accessibility_label(t::REVEAL)
+                                                        .on_click(move |_, _, cx| {
+                                                            downloads::open(
+                                                                &path_reveal_row,
+                                                                true,
+                                                                cx,
+                                                            );
+                                                        }),
+                                                    )
+                                                }),
+                                        ),
+                                )
                                 .child(meta_row(t::SOURCE_URL, display_url, true, cx)),
                         ),
                 ),
@@ -629,8 +676,9 @@ impl Shell {
                             .when(avail.reveal, |bar| {
                                 bar.child(
                                     Button::new("insp-reveal")
-                                        .ghost()
+                                        .outline()
                                         .xsmall()
+                                        .icon(Icon::new(Glyph::FolderOpen))
                                         .label(t::REVEAL)
                                         .on_click(move |_, _, cx| {
                                             downloads::open(&reveal_row, true, cx)

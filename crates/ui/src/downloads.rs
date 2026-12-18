@@ -619,7 +619,8 @@ impl Shell {
                                 .disabled(dir.is_empty())
                                 .on_click(move |_, _, cx| {
                                     if !dir.is_empty() {
-                                        cx.open_with_system(std::path::Path::new(&dir));
+                                        let clean = normalize_win_path(std::path::Path::new(&dir));
+                                        cx.open_with_system(&clean);
                                     }
                                 }),
                         )
@@ -1124,20 +1125,95 @@ impl Shell {
     }
 }
 
+/// 剥离 Windows 扩展长路径前缀（`\\?\` / `\\?\UNC\`），防止资源管理器与关联程序拒绝解析（ADR-032）。
+pub(super) fn normalize_win_path(path: &std::path::Path) -> std::path::PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        std::path::PathBuf::from(format!(r"\\{unc}"))
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        std::path::PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+/// 组装 Windows `explorer.exe` 的 `/select,"<path>"` 原始参数，避免空格与逗号被 CRT 二次转义。
+#[cfg(any(windows, test))]
+fn explorer_select_arg(path: &std::path::Path) -> String {
+    let cleaned = path.to_string_lossy().replace('"', "");
+    format!("/select,\"{cleaned}\"")
+}
+
 pub(super) fn open(row: &Row, reveal: bool, cx: &App) {
-    if let Some(path) = row.target() {
-        if reveal {
-            cx.reveal_path(path)
-        } else if row.can_open() {
-            cx.open_with_system(path)
+    if reveal {
+        let target = row.target().map(normalize_win_path);
+        let fallback_dir = normalize_win_path(std::path::Path::new(row.path()));
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            // 文件存在性与进程启动放到后台执行器，避免阻塞 GPUI 主线程。
+            cx.background_executor()
+                .spawn(async move {
+                    if let Some(file) = target.as_deref()
+                        && file.exists()
+                    {
+                        let _ = std::process::Command::new("explorer.exe")
+                            .raw_arg(explorer_select_arg(file))
+                            .spawn();
+                        return;
+                    }
+                    let dir = target
+                        .as_deref()
+                        .and_then(std::path::Path::parent)
+                        .filter(|p| p.exists())
+                        .map(std::path::Path::to_path_buf)
+                        .or_else(|| fallback_dir.exists().then_some(fallback_dir));
+                    if let Some(dir) = dir {
+                        let _ = std::process::Command::new("explorer.exe").arg(dir).spawn();
+                    }
+                })
+                .detach();
+            return;
         }
+        #[cfg(not(windows))]
+        {
+            if let Some(file) = target {
+                cx.reveal_path(&file);
+            } else if !fallback_dir.as_os_str().is_empty() {
+                cx.open_with_system(&fallback_dir);
+            }
+            return;
+        }
+    }
+    if let Some(path) = row.target()
+        && row.can_open()
+    {
+        let clean = normalize_win_path(path);
+        cx.open_with_system(&clean);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Segment, segment_spans, widths};
+    use super::{Segment, explorer_select_arg, normalize_win_path, segment_spans, widths};
     use gpui_kit::px;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn normalizes_windows_verbatim_and_unc_paths_for_explorer_select() {
+        assert_eq!(
+            normalize_win_path(Path::new(r"\\?\D:\Downloads\My File.zip")),
+            PathBuf::from(r"D:\Downloads\My File.zip")
+        );
+        assert_eq!(
+            normalize_win_path(Path::new(r"\\?\UNC\nas\share\model.bin")),
+            PathBuf::from(r"\\nas\share\model.bin")
+        );
+        assert_eq!(
+            explorer_select_arg(Path::new(r"D:\Downloads\My File, v2.zip")),
+            r#"/select,"D:\Downloads\My File, v2.zip""#
+        );
+    }
     #[test]
     fn fixed_columns_survive_narrow_layout() {
         let narrow = widths(px(580.), px(16.));

@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [0.6.65] - 2026-12-18
+
+- fix(ui): 修复 Windows 长路径前缀导致打开所在文件夹无法定位文件的问题
+
+变更文件：新增 0、修改 7、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/command.rs`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/inspector.rs`
+
 ## [0.6.64] - 2026-12-18
 
 - fix(app): 采用滑动时间窗与指数平滑消除实时速率抖动
