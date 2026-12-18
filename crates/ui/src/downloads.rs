@@ -731,7 +731,24 @@ impl Shell {
                     ),
             )
             .when_some(self.inspected_id, |stage, id| {
-                stage.child(self.render_inspector_drawer(id, cx))
+                stage
+                    .child(
+                        // 点击抽屉外部区域立即自动关闭详情抽屉，避免长期悬浮遮挡任务列表。
+                        div()
+                            .id("inspector-dismiss-backdrop")
+                            .absolute()
+                            .inset_0()
+                            .bg(cx.theme().overlay.opacity(0.18))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, w, cx| this.close_inspector(w, cx)),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(|this, _, w, cx| this.close_inspector(w, cx)),
+                            ),
+                    )
+                    .child(self.render_inspector_drawer(id, cx))
             })
     }
 }

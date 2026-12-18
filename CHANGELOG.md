@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.6.71] - 2026-12-19
+
+- fix(ui): 点击详情抽屉外部任意区域时自动关闭抽屉
+
+变更文件：新增 0、修改 8、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/inspector.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/pages.rs`
+
 ## [0.6.70] - 2026-12-19
 
 - fix(ui): 优化液态玻璃下按钮圆角、留白比例与文字对比度

@@ -11,7 +11,7 @@ use super::{
 };
 use gpui_kit::{
     Anchor, Animation, AnimationExt as _, App, Context, Focusable as _, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Window,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Styled as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
@@ -124,6 +124,8 @@ impl Shell {
             v_flex()
                 .id("task-inspector-drawer")
                 .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                 .absolute()
                 .top_0()
                 .right_5()

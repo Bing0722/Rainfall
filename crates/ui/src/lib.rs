@@ -300,19 +300,11 @@ impl Shell {
             )
             .row_selectable(true)
         });
-        cx.subscribe(&table, |this, table, event: &TableEvent, cx| {
-            match event {
-                TableEvent::SelectRow(index) if this.inspected_id.is_some() => {
-                    if let Some(row) = table.read(cx).delegate().list.row(*index) {
-                        this.inspected_id = Some(row.id());
-                    }
-                }
-                TableEvent::DoubleClickedRow(index) => {
-                    if let Some(row) = table.read(cx).delegate().list.row(*index) {
-                        downloads::open(row, false, cx)
-                    }
-                }
-                _ => {}
+        cx.subscribe(&table, |_, table, event: &TableEvent, cx| {
+            if let TableEvent::DoubleClickedRow(index) = event
+                && let Some(row) = table.read(cx).delegate().list.row(*index)
+            {
+                downloads::open(row, false, cx)
             }
             cx.notify()
         })
@@ -548,6 +540,14 @@ impl Shell {
                 .flex_1()
                 .px_3()
                 .gap_3()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, w, cx| {
+                        if this.inspected_id.is_some() {
+                            this.close_inspector(w, cx);
+                        }
+                    }),
+                )
                 .child(
                     h_flex()
                         .flex_1()
@@ -637,6 +637,14 @@ impl Shell {
             .px_5()
             .justify_between()
             .gap_3()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, w, cx| {
+                    if this.inspected_id.is_some() {
+                        this.close_inspector(w, cx);
+                    }
+                }),
+            )
             .border_t_1()
             .border_color(border)
             .text_xs()
@@ -806,6 +814,14 @@ impl Render for Shell {
                         .items_center()
                         .justify_between()
                         .gap_4()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, w, cx| {
+                                if this.inspected_id.is_some() {
+                                    this.close_inspector(w, cx);
+                                }
+                            }),
+                        )
                         .child(self.filter_pills(window, cx))
                         .child(self.download_controls(window, cx)),
                 )

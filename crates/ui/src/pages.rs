@@ -314,6 +314,7 @@ impl NetworkEditor {
 impl Shell {
     pub(super) fn navigate(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.pages.current = index;
+        self.inspected_id = None;
         if index == 2 && self.ctrl_frozen {
             let was_frozen = self.is_refresh_frozen();
             self.ctrl_frozen = false;
