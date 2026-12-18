@@ -15,6 +15,7 @@ pub const REFRESH_INTERVALS: [u16; 3] = [500, 1000, 2000];
 pub struct Preferences {
     version: u32,
     pub theme: usize,
+    /// 窗口与卡片材质：0 纯色、1 云母、2 深云母、3 亚克力、4 液态玻璃。
     pub backdrop: usize,
     pub palette: Option<String>,
     pub font_size: u8,
@@ -22,6 +23,8 @@ pub struct Preferences {
     pub refresh_ms: u16,
     pub density: usize,
     pub overview: usize,
+    /// 应用内 Toast 通知位置：0 左上、1 顶部居中、2 右上（默认）、3 左下、4 底部居中、5 右下。
+    pub toast_placement: usize,
     pub parallel: usize,
     pub connections: u8,
     pub retries: u8,
@@ -42,6 +45,7 @@ impl Default for Preferences {
             refresh_ms: 1000,
             density: 0,
             overview: 0,
+            toast_placement: 2,
             parallel: 3,
             connections: 4,
             retries: 5,
@@ -67,13 +71,14 @@ impl Preferences {
             .as_deref()
             .is_some_and(|d| !Path::new(d).is_absolute())
             || p.theme > 3
-            || p.backdrop > 2
+            || p.backdrop > 4
             || p.palette.as_deref().is_some_and(|c| c.len() > 64)
             || !(11..=20).contains(&p.font_size)
             || !(80..=150).contains(&p.scale)
             || !REFRESH_INTERVALS.contains(&p.refresh_ms)
             || p.density > 2
             || p.overview > 2
+            || p.toast_placement > 5
             || !(1..=10).contains(&p.parallel)
             || !(1..=6).contains(&p.connections)
             || p.retries > 5
@@ -165,7 +170,8 @@ mod tests {
         p.save(&path).unwrap();
         p.directory = Some(dir.to_string_lossy().into_owned());
         p.theme = 3;
-        p.backdrop = 1;
+        p.backdrop = 4;
+        p.toast_placement = 5;
         p.palette = Some("RF1-B7EAD4-73BDF5-303438-EEF5FB-A3ADBB".into());
         p.font_size = 15;
         p.scale = 125;
@@ -175,14 +181,17 @@ mod tests {
         p.save(&path).unwrap();
         assert_eq!(Preferences::load(&path).unwrap(), p);
         fs::write(&path, r#"{"version":1,"theme":2}"#).unwrap();
-        assert_eq!(Preferences::load(&path).unwrap().font_size, 13);
+        let partial = Preferences::load(&path).unwrap();
+        assert_eq!(partial.font_size, 13);
+        assert_eq!(partial.toast_placement, 2);
         for invalid in [
             r#"{"version":1,"directory":"relative"}"#,
             "{",
             r#"{"version":2}"#,
             r#"{"version":1,"density":3}"#,
             r#"{"version":1,"theme":4}"#,
-            r#"{"version":1,"backdrop":3}"#,
+            r#"{"version":1,"backdrop":5}"#,
+            r#"{"version":1,"toast_placement":6}"#,
             r#"{"version":1,"font_size":9}"#,
             r#"{"version":1,"scale":200}"#,
             r#"{"version":1,"refresh_ms":333}"#,
