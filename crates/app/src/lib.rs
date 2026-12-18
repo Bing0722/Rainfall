@@ -1,4 +1,5 @@
 //! The runtime and SQLite owner live off the window thread.
+pub mod brand;
 pub mod desktop;
 #[cfg(windows)]
 pub mod instance;

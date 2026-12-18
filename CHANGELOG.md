@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [0.6.81] - 2026-12-19
+
+- feat(app): 重绘高分超采样现代品牌图标与 Windows 托盘动态进度图标
+
+变更文件：新增 1、修改 6、删除 0
+
+- 新增 `crates/app/src/brand.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/desktop.rs`
+- 修改 `crates/app/src/lib.rs`
+
 ## [0.6.80] - 2026-12-19
 
 - feat(ui): 新增双行虚拟任务卡片视图并支持在设置中自由切换

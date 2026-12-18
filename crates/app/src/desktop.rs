@@ -178,33 +178,17 @@ mod native {
         menu::{Menu, MenuEvent, MenuItem},
     };
 
-    fn icon(color: [u8; 3], progress: f64) -> Option<Icon> {
-        let mut pixels = Vec::with_capacity(32 * 32 * 4);
-        for y in 0..32 {
-            for x in 0..32 {
-                let (x, y) = (x as f64 - 15.5, y as f64 - 15.5);
-                let radius = x.hypot(y);
-                let angle = x.atan2(-y).rem_euclid(std::f64::consts::TAU);
-                let arrow = (x.abs() < 2. && (-8.0..4.0).contains(&y))
-                    || ((y - 7. + x.abs()).abs() < 2.5 && x.abs() < 7.);
-                let ring = (12.0..16.0).contains(&radius);
-                let alpha = if arrow || (ring && angle <= progress * std::f64::consts::TAU) {
-                    255
-                } else if ring {
-                    100
-                } else {
-                    0
-                };
-                pixels.extend([color[0], color[1], color[2], alpha]);
-            }
-        }
-        Icon::from_rgba(pixels, 32, 32).ok()
+    const TRAY_SIZE: u32 = 64;
+    const IDLE_PROGRESS_SENTINEL: u8 = u8::MAX;
+
+    fn icon(progress: Option<f64>) -> Option<Icon> {
+        let pixels = crate::brand::render_tray_icon_rgba(TRAY_SIZE, progress);
+        Icon::from_rgba(pixels, TRAY_SIZE, TRAY_SIZE).ok()
     }
     pub(super) struct Tray {
         #[cfg(feature = "desktop-test")]
         pub(super) restore: Box<dyn Fn()>,
         icon: TrayIcon,
-        color: [u8; 3],
         last: Instant,
         progress: Option<u8>,
     }
@@ -212,7 +196,7 @@ mod native {
         pub fn new(
             tx: queue::UnboundedSender<Action>,
             [title, show, exit]: [&str; 3],
-            color: [u8; 3],
+            _color: [u8; 3],
         ) -> Option<Self> {
             let menu = Menu::new();
             let show = MenuItem::new(show, true, None);
@@ -221,7 +205,7 @@ mod native {
             let icon = TrayIconBuilder::new()
                 .with_menu(Box::new(menu))
                 .with_menu_on_left_click(false)
-                .with_icon(icon(color, 1.)?)
+                .with_icon(icon(None)?)
                 .with_tooltip(title)
                 .build()
                 .ok()?;
@@ -258,9 +242,8 @@ mod native {
                     })
                 }),
                 icon,
-                color,
                 last: Instant::now(),
-                progress: None,
+                progress: Some(IDLE_PROGRESS_SENTINEL),
             })
         }
         pub fn refresh(&mut self, snapshot: &Snapshot) {
@@ -275,17 +258,17 @@ mod native {
                     size += i128::from(total);
                 }
             }
-            let progress = if size == 0 {
-                1.
+            let (progress, key) = if size <= 0 {
+                (None, IDLE_PROGRESS_SENTINEL)
             } else {
-                done as f64 / size as f64
+                let ratio = (done as f64 / size as f64).clamp(0.0, 1.0);
+                (Some(ratio), (ratio * 100.).round().clamp(0.0, 100.0) as u8)
             };
-            let percent = (progress * 100.) as u8;
-            if self.progress == Some(percent) {
+            if self.progress == Some(key) {
                 return;
             }
-            self.progress = Some(percent);
-            if let Some(image) = icon(self.color, progress) {
+            self.progress = Some(key);
+            if let Some(image) = icon(progress) {
                 let _ = self.icon.set_icon(Some(image));
             }
         }
