@@ -36,6 +36,8 @@ pub struct Preferences {
     pub rate: i64,
     pub keep: bool,
     pub automatic: bool,
+    /// 发现新版本后自动在后台下载并校验安装包；关闭时仅提示，需用户手动点击下载（ADR-032）。
+    pub auto_download_update: bool,
     /// 前台自动识别剪贴板中的 HTTP/HTTPS 下载链接并弹出确认框（ADR-032）。
     #[serde(default = "default_true")]
     pub clipboard_monitor: bool,
@@ -62,6 +64,7 @@ impl Default for Preferences {
             rate: 0,
             keep: true,
             automatic: true,
+            auto_download_update: false,
             clipboard_monitor: true,
             directory: None,
             network: NetworkPolicy::default(),

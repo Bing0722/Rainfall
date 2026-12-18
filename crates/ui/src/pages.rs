@@ -313,15 +313,11 @@ impl NetworkEditor {
 
 /// 设置页与底栏可能同时可见，两个入口共享检查结果但各自保留交互状态。
 pub(super) fn release_link(id: &'static str, status: Release) -> Option<component::link::Link> {
-    if let Release::Available { url, version } = status {
-        Some(
-            component::link::Link::new(id)
-                .href(url)
-                .child(t::available(&version)),
-        )
-    } else {
-        None
-    }
+    status.info().map(|info| {
+        component::link::Link::new(id)
+            .href(info.page_url.clone())
+            .child(t::available(&info.version))
+    })
 }
 
 impl Shell {
@@ -2412,10 +2408,17 @@ mod tests {
         assert!(
             release_link(
                 id,
-                Release::Available {
+                Release::Available(rainfall_app::ReleaseInfo {
                     version: "1.0.0".into(),
-                    url: format!("{}/releases/latest", rainfall_app::REPOSITORY),
-                }
+                    title: "Rainfall v1.0.0".into(),
+                    notes: String::new(),
+                    page_url: format!("{}/releases/latest", rainfall_app::REPOSITORY),
+                    asset_name: None,
+                    download_url: None,
+                    asset_size: None,
+                    zip_sha256: None,
+                    exe_sha256: None,
+                })
             )
             .is_some()
         );

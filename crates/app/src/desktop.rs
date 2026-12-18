@@ -369,12 +369,15 @@ pub fn fixture() -> (Controller, Feed) {
             }
         }
     });
+    let settings = crate::settings::Settings::open(None).0;
+    let updates_dir = std::env::temp_dir().join("Rainfall-fixture-updates");
     (
         Controller {
             handle,
-            releases: crate::releases::Releases::channel().0,
+            releases: crate::releases::Releases::channel(settings.clone(), updates_dir).0,
+            pending_install: std::sync::Arc::default(),
             downloads: String::new(),
-            settings: crate::settings::Settings::open(None).0,
+            settings,
             portable: false,
         },
         Feed {

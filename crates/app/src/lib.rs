@@ -4,6 +4,7 @@ pub mod desktop;
 pub mod instance;
 mod releases;
 mod settings;
+pub mod updater;
 use TaskState::*;
 use directories::{BaseDirs, UserDirs};
 use rainfall_engine::scheduler::{self, Event, Handle, Priority, Spec, TaskRecord, TaskStore};
@@ -15,7 +16,7 @@ pub use rainfall_engine::transfer::routing::{
     MirrorRule, NetworkPolicy, ProxyMode, SplitMode, format_rule_list, parse_rule_list,
     validate_proxy_url,
 };
-pub use releases::{REPOSITORY, Release};
+pub use releases::{REPOSITORY, Release, ReleaseInfo};
 pub use settings::{Preferences, RATES, REFRESH_INTERVALS};
 use std::{
     collections::{HashMap, VecDeque},
@@ -23,6 +24,7 @@ use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
+pub use updater::{UpdateFailure, cleanup_stale_updates};
 
 /// 实时速率滑动统计窗口（2.5 秒），用于平滑 100 ms 快照批与 256 KiB 块落盘突发抖动（ADR-032）。
 const SPEED_WINDOW: Duration = Duration::from_millis(2_500);
@@ -123,6 +125,7 @@ pub struct Controller {
     handle: Handle,
     settings: settings::Settings,
     releases: releases::Releases,
+    pending_install: std::sync::Arc<std::sync::Mutex<Option<updater::PendingInstall>>>,
     downloads: String,
     portable: bool,
 }
@@ -251,9 +254,13 @@ pub fn start_with_directories<S: TaskStore>(
     default_downloads: Option<PathBuf>,
     factory: impl FnOnce() -> Result<S, Fault> + Send + 'static,
 ) -> (Session, Controller, Feed) {
+    let updates_dir = directory
+        .as_deref()
+        .map(|d| d.join("updates"))
+        .unwrap_or_else(|| std::env::temp_dir().join("Rainfall-updates"));
     let (settings, writer) = settings::Settings::open(directory);
     let p = settings.snapshot();
-    let (releases, worker) = releases::Releases::channel();
+    let (releases, worker) = releases::Releases::channel(settings.clone(), updates_dir);
     if p.automatic {
         releases.check();
     }
@@ -289,6 +296,7 @@ pub fn start_with_directories<S: TaskStore>(
         Controller {
             handle,
             releases,
+            pending_install: std::sync::Arc::default(),
             downloads,
             settings,
             portable,

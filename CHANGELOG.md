@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [0.6.67] - 2026-12-18
+
+- feat(app): 新增自更新校验下载器、纯 Rust ZIP 解压与重启替换脚本引擎
+
+变更文件：新增 1、修改 10、删除 0
+
+- 新增 `crates/app/src/updater.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/Cargo.toml`
+- 修改 `crates/app/src/desktop.rs`
+- 修改 `crates/app/src/lib.rs`
+- 修改 `crates/app/src/releases.rs`
+- 修改 `crates/app/src/settings.rs`
+- 修改 `crates/ui/src/pages.rs`
+
 ## [0.6.66] - 2026-12-18
 
 - feat(ui): 新增剪贴板自动识别弹窗、Ctrl+V 粘贴与拖放链接文件识别
