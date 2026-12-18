@@ -204,6 +204,17 @@ impl TaskList {
                     return;
                 }
             }
+            Update::Speeds(updates) => {
+                for (id, generation, speed) in updates {
+                    if let Some(row) = self.rows.get_mut(&id)
+                        && row.revision().0 == generation
+                        && row.state() == TaskState::Downloading
+                    {
+                        *row = row.with_speed(speed);
+                    }
+                }
+                return;
+            }
             Update::Error(_) => return,
         }
         self.rebuild();

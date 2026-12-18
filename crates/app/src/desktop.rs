@@ -47,6 +47,20 @@ impl Snapshot {
                     self.written = self.written.saturating_add(delta);
                 }
             }
+            Update::Speeds(updates) => {
+                let mut changed = false;
+                for &(id, generation, speed) in updates {
+                    if let Some(row) = self.rows.get_mut(&id)
+                        && row.revision().0 == generation
+                        && row.state() == Downloading
+                        && row.speed() != speed
+                    {
+                        *row = row.with_speed(speed);
+                        changed = true;
+                    }
+                }
+                return changed;
+            }
             Update::Error(f) => self.fault = Some(*f),
         }
         true
@@ -142,6 +156,13 @@ impl Desktop {
                 _=&mut timer=>{
                     #[cfg(windows)]
                     if let Some(tray)=&mut self.tray{tray.refresh(&self.snapshot)}
+                    let decayed = self.feed.decay_stalled(self.snapshot.rows.values(), Instant::now());
+                    if !decayed.is_empty() {
+                        let update = Update::Speeds(decayed);
+                        if self.snapshot.apply(&update) {
+                            return Action::Update(update);
+                        }
+                    }
                     return Action::Refresh
                 },
             }

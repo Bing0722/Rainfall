@@ -18,11 +18,105 @@ pub use rainfall_engine::transfer::routing::{
 pub use releases::{REPOSITORY, Release};
 pub use settings::{Preferences, RATES, REFRESH_INTERVALS};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::PathBuf,
     sync::mpsc,
     time::{Duration, Instant},
 };
+
+/// 实时速率滑动统计窗口（2.5 秒），用于平滑 100 ms 快照批与 256 KiB 块落盘突发抖动（ADR-032）。
+const SPEED_WINDOW: Duration = Duration::from_millis(2_500);
+/// 起步最短分母保护（0.25 秒），防止首块几十毫秒到达时算出虚假峰值。
+const SPEED_MIN_DT: f64 = 0.25;
+/// 连续时间指数平滑（EWMA）时间常数，确保不同事件到达节拍下平滑阻尼一致。
+const SPEED_EWMA_TAU: f64 = 0.70;
+/// 无新字节推进超过该阈值后开始在刷新节拍上平滑衰减速率。
+const SPEED_STALL_GRACE: Duration = Duration::from_millis(1_200);
+/// 样本合并最小间隔，避免同一毫秒级批连发塞满滑动队列。
+const SPEED_SAMPLE_MIN_GAP: Duration = Duration::from_millis(40);
+
+/// 单任务滑动时间窗 + 时间归一化 EWMA 速率估算器（ADR-032）。
+#[derive(Clone, Debug)]
+struct SpeedTracker {
+    generation: i64,
+    samples: VecDeque<(Instant, i64)>,
+    last_progress_at: Instant,
+    last_eval_at: Instant,
+    smoothed: f64,
+}
+
+impl SpeedTracker {
+    fn new(generation: i64, bytes: i64, now: Instant) -> Self {
+        let mut samples = VecDeque::with_capacity(64);
+        samples.push_back((now, bytes));
+        Self {
+            generation,
+            samples,
+            last_progress_at: now,
+            last_eval_at: now,
+            smoothed: 0.0,
+        }
+    }
+
+    /// 吸收最新落盘字节偏移并返回平滑后的瞬时速率（B/s）。
+    fn observe(&mut self, generation: i64, bytes: i64, now: Instant) -> i64 {
+        let last_bytes = self.samples.back().map_or(0, |&(_, b)| b);
+        if generation != self.generation || bytes < last_bytes {
+            *self = Self::new(generation, bytes, now);
+            return 0;
+        }
+        if bytes > last_bytes {
+            self.last_progress_at = now;
+            if let Some(back) = self.samples.back_mut()
+                && now.duration_since(back.0) < SPEED_SAMPLE_MIN_GAP
+            {
+                back.0 = now;
+                back.1 = bytes;
+            } else {
+                self.samples.push_back((now, bytes));
+            }
+        }
+        self.evaluate(bytes, now)
+    }
+
+    /// 在长时间无新事件时按当前单调时钟平滑衰减停滞速率。
+    fn decay(&mut self, bytes: i64, now: Instant) -> Option<i64> {
+        if now.duration_since(self.last_progress_at) < SPEED_STALL_GRACE {
+            return None;
+        }
+        let prev = self.smoothed.round().max(0.0) as i64;
+        let next = self.evaluate(bytes, now);
+        (next != prev).then_some(next)
+    }
+
+    fn evaluate(&mut self, latest_bytes: i64, now: Instant) -> i64 {
+        // 保留一个贴近窗口左边界的锚点样本，避免最旧样本出队时分母突跳。
+        while self.samples.len() > 2 && now.duration_since(self.samples[1].0) >= SPEED_WINDOW {
+            self.samples.pop_front();
+        }
+        let (t0, b0) = self.samples.front().copied().unwrap_or((now, latest_bytes));
+        let stalled = now.duration_since(self.last_progress_at);
+        let raw_rate = if stalled >= SPEED_WINDOW {
+            0.0
+        } else {
+            let span = now.duration_since(t0).as_secs_f64().max(SPEED_MIN_DT);
+            ((latest_bytes - b0).max(0) as f64) / span
+        };
+
+        let dt = now.duration_since(self.last_eval_at).as_secs_f64().max(0.0);
+        self.last_eval_at = now;
+        if self.smoothed <= 0.0 && raw_rate > 0.0 {
+            self.smoothed = raw_rate;
+        } else if dt > 0.0 {
+            let alpha = 1.0 - (-dt / SPEED_EWMA_TAU).exp();
+            self.smoothed += alpha * (raw_rate - self.smoothed);
+        }
+        if stalled >= SPEED_WINDOW && self.smoothed < 32.0 {
+            self.smoothed = 0.0;
+        }
+        self.smoothed.round().max(0.0) as i64
+    }
+}
 
 #[derive(Clone)]
 pub struct Controller {
@@ -259,6 +353,13 @@ impl Row {
     pub fn speed(&self) -> i64 {
         self.speed
     }
+    /// 仅更新展示速率，不触碰持久化偏移或修订号。
+    pub fn with_speed(&self, speed: i64) -> Self {
+        Self {
+            record: self.record.clone(),
+            speed: speed.max(0),
+        }
+    }
     pub fn error(&self) -> Option<&str> {
         self.record.error.as_deref()
     }
@@ -320,36 +421,66 @@ impl Row {
 pub enum Update {
     Removed(i64),
     Loaded(Vec<Row>),
-    Changed { row: Row, created: bool },
+    Changed {
+        row: Row,
+        created: bool,
+    },
+    /// 停滞下载任务的平滑速率衰减更新：`(task_id, generation, smoothed_speed)`。
+    Speeds(Vec<(i64, i64, i64)>),
     Error(Fault),
 }
 
 pub struct Feed {
     activation: std::sync::Arc<tokio::sync::Notify>,
     events: tokio::sync::mpsc::UnboundedReceiver<Event>,
-    samples: HashMap<i64, (i64, i64, Instant)>,
+    samples: HashMap<i64, SpeedTracker>,
 }
 impl Feed {
     fn row(&mut self, record: TaskRecord) -> Row {
         let now = Instant::now();
-        let mut speed = 0;
-        if record.state == Downloading {
+        let speed = if record.state == Downloading {
             let bytes = record.segments.downloaded();
-            if let Some((generation, prev, start)) = self
-                .samples
-                .insert(record.id, (record.generation, bytes, now))
-                && generation == record.generation
-                && bytes > prev
-            {
-                speed = ((bytes - prev) as f64 / now.duration_since(start).as_secs_f64()) as i64;
-            }
+            self.samples
+                .entry(record.id)
+                .and_modify(|tracker| {
+                    let _ = tracker.observe(record.generation, bytes, now);
+                })
+                .or_insert_with(|| SpeedTracker::new(record.generation, bytes, now))
+                .smoothed
+                .round()
+                .max(0.0) as i64
         } else {
             self.samples.remove(&record.id);
-        }
+            0
+        };
         Row {
             record: record.into(),
             speed,
         }
+    }
+    pub(crate) fn decay_stalled<'a>(
+        &mut self,
+        rows: impl Iterator<Item = &'a Row>,
+        now: Instant,
+    ) -> Vec<(i64, i64, i64)> {
+        let mut updates = Vec::new();
+        for row in rows {
+            if row.state() != Downloading {
+                continue;
+            }
+            let Some(tracker) = self.samples.get_mut(&row.id()) else {
+                continue;
+            };
+            if tracker.generation != row.revision().0 {
+                continue;
+            }
+            if let Some(next_speed) = tracker.decay(row.downloaded(), now)
+                && next_speed != row.speed()
+            {
+                updates.push((row.id(), tracker.generation, next_speed));
+            }
+        }
+        updates
     }
     pub async fn receive(&mut self) -> Option<Update> {
         let event = self.events.recv().await?;
@@ -400,4 +531,48 @@ fn command_availability_ignores_pausing() {
         assert_eq!(row.can_remove(), state != Pausing);
         assert_eq!(row.can_resume(), matches!(state, Paused | Failed));
     }
+}
+
+#[test]
+fn speed_tracker_smooths_bursty_chunks_and_decays_cleanly_on_stall() {
+    let start = Instant::now();
+    let mut tracker = SpeedTracker::new(1, 0, start);
+    let mut bytes = 0_i64;
+    let mut readings = Vec::new();
+    // 模拟 10 MB/s 平均吞吐，但以 256 KiB 块不均匀突发到达且夹杂零增量刷新事件。
+    for step in 1..=40_u64 {
+        let at = start + Duration::from_millis(step * 100);
+        if step % 3 != 0 {
+            bytes += 1_500_000;
+        }
+        readings.push(tracker.observe(1, bytes, at));
+    }
+    // 稳定后（后半段）不应因零增量事件瞬间跌到 0，且波动收敛在合理区间内。
+    let tail = &readings[20..];
+    assert!(tail.iter().all(|&s| s > 6_000_000 && s < 14_000_000));
+    let min = *tail.iter().min().unwrap();
+    let max = *tail.iter().max().unwrap();
+    assert!(
+        (max - min) < 3_500_000,
+        "jitter too wide: min={min} max={max}"
+    );
+
+    // 停滞期间应逐步平滑衰减并最终归零。
+    let last_at = start + Duration::from_millis(4_000);
+    let mid_decay = tracker.decay(bytes, last_at + Duration::from_millis(2_000));
+    assert!(mid_decay.is_some_and(|s| s < readings[39]));
+    let mut settled = mid_decay.unwrap();
+    for sec in 3..=12_u64 {
+        if let Some(next) = tracker.decay(bytes, last_at + Duration::from_secs(sec)) {
+            assert!(next <= settled);
+            settled = next;
+        }
+    }
+    assert_eq!(settled, 0);
+
+    // 代次切换应重置样本而不混用旧代字节。
+    assert_eq!(
+        tracker.observe(2, 500, last_at + Duration::from_secs(13)),
+        0
+    );
 }

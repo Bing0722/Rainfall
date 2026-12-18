@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.6.64] - 2026-12-18
+
+- fix(app): 采用滑动时间窗与指数平滑消除实时速率抖动
+
+变更文件：新增 0、修改 8、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/desktop.rs`
+- 修改 `crates/app/src/lib.rs`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/list.rs`
+
 ## [0.6.63] - 2026-12-18
 
 - docs(adr): 新增 ADR-032 规范速率平滑、定位、链接识别与自更新安装

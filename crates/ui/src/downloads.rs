@@ -964,7 +964,12 @@ impl Shell {
     }
 
     pub(super) fn apply(&mut self, event: Update, w: &mut Window, cx: &mut Context<Self>) {
-        if self.is_refresh_frozen() && matches!(&event, Update::Changed { created: false, .. }) {
+        if self.is_refresh_frozen()
+            && matches!(
+                &event,
+                Update::Changed { created: false, .. } | Update::Speeds(_)
+            )
+        {
             self.deferred_updates.push(event);
             return;
         }
