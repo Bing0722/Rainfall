@@ -898,7 +898,16 @@ pub fn compile_for_backdrop(seeds: Seeds, backdrop: Backdrop) -> (ThemeColor, Pa
     let input_hover_rgb = Rgb::mix(s.line, bg, if light { 0.185 } else { 0.165 });
     let input_fill_rgb = Rgb::mix(s.overlay, bg, if light { 0.032 } else { 0.038 });
     let control_rgb = Rgb::mix(s.overlay, bg, 0.049);
-    let segmented_rgb = Rgb::mix(s.overlay, bg, 0.045);
+    // GPUI 用窗口背景绘制移动滑块。玻璃背景半透明，底槽须留足明度差，避免滑动时只看见文字变色。
+    let segmented_rgb = Rgb::mix(
+        s.overlay,
+        bg,
+        if backdrop.has_ambient_glow() {
+            0.19
+        } else {
+            0.14
+        },
+    );
     let pill_active_rgb = Rgb::mix(s.overlay, bg, if light { 0.085 } else { 0.115 });
     let hover_rgb = Rgb::mix(s.overlay, bg, if light { 0.070 } else { 0.080 });
     let active_rgb = Rgb::mix(s.overlay, bg, if light { 0.110 } else { 0.120 });
@@ -1220,16 +1229,8 @@ pub fn compile_for_backdrop(seeds: Seeds, backdrop: Backdrop) -> (ThemeColor, Pa
         let elevated = palette.surface(SurfaceTier::Elevated);
         let control = palette.surface(SurfaceTier::Control);
         let pill = palette.surface(SurfaceTier::ActivePill);
-        // `TabBar::segmented()` 使用 `tokens.background` 绘制滑块激活胶囊，
-        // 因此外槽采用略微内凹的磨砂底色，让浅色与深色液态玻璃下的选中胶囊都能清晰浮起。
-        let seg_track = if light {
-            Rgb::mix(s.sunken, bg, 0.34).with_alpha(0.68)
-        } else {
-            Rgb::mix(s.sunken, bg, 0.62).with_alpha(0.76)
-        };
+
         c.popover = elevated.solid_bg;
-        c.tab_bar = seg_track;
-        c.tab_bar_segmented = seg_track;
         c.tab_active = pill.solid_bg;
         c.button = control.solid_bg;
         c.button_hover = pill.solid_bg;
@@ -1411,7 +1412,7 @@ pub fn sync(p: &Preferences, window: &mut Window, cx: &mut App) {
 
         if effective_backdrop.has_ambient_glow() {
             // 将高密度磨砂渐变同步写入 ThemeTokens，使原生 Popover / Button / 标签页自动获得玻璃光泽；
-            // 分段外槽保留 `colors.tab_bar_segmented` 的内凹磨砂色，衬托 `tokens.background` 激活胶囊。
+            // 分段外槽沿用主题色，避免渐变遮蔽滑块。
             theme.tokens.popover = ThemeToken::new(elevated.solid_bg, elevated.bg);
             theme.tokens.tab_active = ThemeToken::new(pill.solid_bg, pill.bg);
             theme.tokens.button = ThemeToken::new(control.solid_bg, control.bg);
@@ -1502,8 +1503,8 @@ mod tests {
                     palette.control_radius <= px(6.),
                     "控件圆角不得大于 6px，防止挤压紧凑按钮中的中文文字与图标"
                 );
-                assert_ne!(
-                    colors.tab_bar_segmented, colors.background,
+                assert!(
+                    (colors.tab_bar_segmented.l - colors.background.l).abs() >= 0.12,
                     "分段外槽底色必须与激活胶囊（background）保持层次对比"
                 );
                 assert!(colors.overlay.a >= 0.30);
