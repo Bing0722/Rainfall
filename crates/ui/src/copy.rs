@@ -416,14 +416,67 @@ pub fn intake_start_batch(n: usize) -> String {
 
 pub const UPDATES: &str = "更新";
 pub const REPOSITORY: &str = "GitHub 仓库地址";
-pub const RELEASE_HINT: &str = "仅检查 Rainfall 的正式版，不会自动安装。";
+pub const RELEASE_HINT: &str =
+    "仅从 Rainfall 官方 GitHub 正式版通道获取更新，并强制核验 SHA-256 完整性。";
 pub const AUTO_CHECK: &str = "启动时自动检查";
+pub const UPDATE_AUTO_DOWNLOAD: &str = "发现新版后自动下载更新";
 pub const AUTO_OPTIONS: [&str; 2] = ["关闭", "开启"];
 pub const CHECK_NOW: &str = "检查更新";
 pub const CHECKING: &str = "正在检查更新…";
 pub const CURRENT: &str = "已是最新版本";
 pub const MISSING_RELEASE: &str = "暂未找到 Rainfall 正式版。";
 pub const CHECK_FAILED: &str = "无法检查更新，请检查网络和发布标签后重试。";
-pub fn available(version: &str) -> String {
-    format!("发现新版 v{version}，查看发布页")
+pub fn update_badge_available(version: &str) -> String {
+    format!("发现 v{version}")
 }
+pub fn update_badge_downloading_pct(pct: u32) -> String {
+    format!("更新中 {pct}%")
+}
+pub fn update_badge_downloading_bytes(bytes: &str) -> String {
+    format!("更新中 {bytes}")
+}
+pub fn update_badge_ready(version: &str) -> String {
+    format!("重启更新 v{version}")
+}
+pub const UPDATE_BADGE_VERIFYING: &str = "校验更新…";
+pub const UPDATE_BADGE_FAILED: &str = "更新失败";
+pub fn update_dialog_title(version: &str) -> String {
+    format!("发现新版本 v{version}")
+}
+pub fn update_ready_title(version: &str) -> String {
+    format!("v{version} 已校验就绪")
+}
+pub const UPDATE_NOTES_HEADING: &str = "更新内容";
+pub const UPDATE_NO_NOTES: &str = "此正式版本未附带额外更新说明。";
+pub const UPDATE_SHA_VERIFIED: &str = "SHA-256 校验";
+pub const UPDATE_HOVER_CLICK_DOWNLOAD: &str = "点击查看更新说明并手动下载";
+pub const UPDATE_HOVER_CLICK_MANUAL: &str = "点击查看更新说明与官方发布页";
+pub const UPDATE_HOVER_DOWNLOADING: &str = "正在后台下载更新包，点击查看进度";
+pub const UPDATE_HOVER_CLICK_RESTART: &str = "点击安全关闭并重启安装新版本";
+pub const UPDATE_OPEN_PAGE: &str = "打开发布页";
+pub const UPDATE_OPEN_DIALOG: &str = "查看并更新…";
+pub const UPDATE_VIEW_PROGRESS: &str = "查看进度…";
+pub const UPDATE_DOWNLOAD_NOW: &str = "立即下载更新";
+pub const UPDATE_CANCEL_DOWNLOAD: &str = "取消下载";
+pub const UPDATE_CONTINUE_BG: &str = "后台继续";
+pub const UPDATE_LATER: &str = "暂不更新";
+pub const UPDATE_INSTALL_LATER: &str = "稍后安装";
+pub const UPDATE_RESTART_INSTALL: &str = "关闭并重启安装";
+pub const UPDATE_RETRY_DOWNLOAD: &str = "重新下载";
+pub const UPDATE_DOWNLOADING_LABEL: &str = "正在下载更新包";
+pub const UPDATE_VERIFYING_HINT: &str = "正在校验 SHA-256 摘要并解压验证安装包…";
+pub const UPDATE_READY_BANNER: &str =
+    "更新包已通过 SHA-256 与可执行文件完整性校验，重启后自动完成替换并清理旧备份。";
+pub const UPDATE_MANUAL_ONLY_HINT: &str =
+    "该版本未附带应用内校验摘要，请前往 GitHub 官方发布页手动下载安装。";
+pub fn update_active_warning(n: usize) -> String {
+    format!(
+        "当前有 {n} 个正在进行的下载任务，关闭安装前将自动安全暂停并保存进度，重启后可继续断点续传。"
+    )
+}
+pub const UPDATE_ERR_NETWORK: &str = "更新包下载中断，请检查网络或代理设置后重试。";
+pub const UPDATE_ERR_SOURCE: &str = "下载地址不属于 Rainfall 官方发布域，已拒绝下载。";
+pub const UPDATE_ERR_DIGEST: &str = "该版本缺少可信 SHA-256 摘要，请前往发布页手动下载。";
+pub const UPDATE_ERR_CHECKSUM: &str = "安装包 SHA-256 校验未通过，已自动丢弃，请重试。";
+pub const UPDATE_ERR_PACKAGE: &str = "更新压缩包结构异常或包含未预期文件，已中止安装。";
+pub const UPDATE_ERR_DISK: &str = "无法写入临时更新文件，请检查磁盘空间与目录权限。";

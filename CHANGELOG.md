@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.6.69] - 2026-12-18
+
+- feat(ui): 新增左下角状态栏更新徽标、更新说明弹窗与一键重启安装交互
+
+变更文件：新增 1、修改 7、删除 0
+
+- 新增 `crates/ui/src/update_ui.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/pages.rs`
+
 ## [0.6.68] - 2026-12-18
 
 - feat(app): 在主进程退出释放单实例锁后接力执行更新安装

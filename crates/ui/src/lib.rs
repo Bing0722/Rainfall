@@ -12,6 +12,7 @@ mod pages;
 pub mod theme;
 pub mod toast;
 mod traffic;
+mod update_ui;
 pub use list::TaskList;
 use rainfall_app::{
     Controller, Fault, Feed, REFRESH_INTERVALS, Release, RouteOverride, Row, TaskState, Update,
@@ -217,8 +218,12 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                             )
                         });
                     }
-                    let refresh_period =
-                        std::time::Duration::from_millis(u64::from(controller.preferences().refresh_ms));
+                    let mut refresh_period = std::time::Duration::from_millis(u64::from(
+                        controller.preferences().refresh_ms,
+                    ));
+                    if release.is_downloading() {
+                        refresh_period = refresh_period.min(std::time::Duration::from_millis(250));
+                    }
                     if sampled || now.duration_since(last_ui_tick) >= refresh_period {
                         last_ui_tick = now;
                         cx.update(|cx| {
@@ -231,6 +236,10 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                                 let _ = handle.update(cx, |_, w, cx| {
                                     if w.is_window_active() {
                                         shell.update(cx, |s, cx| s.poll_clipboard(w, cx));
+                                    }
+                                    if changed && w.has_active_dialog(cx) {
+                                        // 同步刷新已打开的更新弹窗内的实时进度条与状态按钮。
+                                        w.refresh();
                                     }
                                 });
                                 let frozen = shell.read(cx).is_refresh_frozen();
@@ -634,14 +643,14 @@ impl Shell {
             .child(
                 h_flex()
                     .min_w_0()
+                    .items_center()
                     .gap_3()
                     .child(concat!("v", env!("CARGO_PKG_VERSION")))
                     .child(edition)
                     .child(t::global_limit_status(limit))
-                    .when_some(
-                        pages::release_link("release-link", self.controller.release()),
-                        |bar, link| bar.child(link),
-                    )
+                    .when_some(self.render_footer_update_badge(cx), |bar, badge| {
+                        bar.child(badge)
+                    })
                     .when_some(self.fault, |view, e| {
                         view.child(
                             div()

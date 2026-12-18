@@ -311,15 +311,6 @@ impl NetworkEditor {
     }
 }
 
-/// 设置页与底栏可能同时可见，两个入口共享检查结果但各自保留交互状态。
-pub(super) fn release_link(id: &'static str, status: Release) -> Option<component::link::Link> {
-    status.info().map(|info| {
-        component::link::Link::new(id)
-            .href(info.page_url.clone())
-            .child(t::available(&info.version))
-    })
-}
-
 impl Shell {
     pub(super) fn navigate(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.pages.current = index;
@@ -2220,11 +2211,15 @@ impl Shell {
                                     .child(
                                         h_flex()
                                             .gap_3()
+                                            .items_center()
                                             .child(
                                                 Button::new("check-release")
                                                     .small()
                                                     .label(t::CHECK_NOW)
-                                                    .disabled(status == Release::Checking)
+                                                    .disabled(
+                                                        status == Release::Checking
+                                                            || status.is_downloading(),
+                                                    )
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.controller.check_updates();
                                                         cx.notify();
@@ -2244,29 +2239,94 @@ impl Shell {
                                                     )
                                                 },
                                             )
-                                            .when_some(
-                                                release_link("settings-release-link", status),
-                                                |row, link| row.child(link),
-                                            ),
+                                            .when_some(status.info().cloned(), |row, info| {
+                                                let summary = update_ui::settings_update_summary(
+                                                    &info, &status,
+                                                );
+                                                let action_label =
+                                                    update_ui::settings_update_action_label(
+                                                        &status,
+                                                    );
+                                                let ready = matches!(status, Release::Ready { .. });
+                                                row.child(
+                                                    h_flex()
+                                                        .gap_2()
+                                                        .items_center()
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_weight(FontWeight::MEDIUM)
+                                                                .text_color(if ready {
+                                                                    theme.success
+                                                                } else {
+                                                                    theme.foreground
+                                                                })
+                                                                .child(summary),
+                                                        )
+                                                        .when_some(action_label, |bar, label| {
+                                                            bar.child(
+                                                                Button::new("settings-open-update")
+                                                                    .when(ready, |b| b.primary())
+                                                                    .when(!ready, |b| b.outline())
+                                                                    .xsmall()
+                                                                    .icon(Icon::new(Glyph::ArrowUp))
+                                                                    .label(label)
+                                                                    .on_click(cx.listener(
+                                                                        |this, _, w, cx| {
+                                                                            this.open_update_dialog(
+                                                                                w, cx,
+                                                                            );
+                                                                        },
+                                                                    )),
+                                                            )
+                                                        }),
+                                                )
+                                            }),
                                     )
                                     .child(
-                                        div().pt_2().border_t_1().border_color(row_divider).child(
-                                            row(t::AUTO_CHECK, true).child(
-                                                TabBar::new("automatic")
-                                                    .segmented()
-                                                    .small()
-                                                    .children(t::AUTO_OPTIONS)
-                                                    .selected_index(usize::from(prefs.automatic))
-                                                    .on_click(cx.listener(
-                                                        |this, i: &usize, _, cx| {
-                                                            this.controller.configure(|p| {
-                                                                p.automatic = *i == 1
-                                                            });
-                                                            cx.notify();
-                                                        },
-                                                    )),
+                                        v_flex()
+                                            .pt_2()
+                                            .border_t_1()
+                                            .border_color(row_divider)
+                                            .child(
+                                                row(t::AUTO_CHECK, false).child(
+                                                    TabBar::new("automatic")
+                                                        .segmented()
+                                                        .small()
+                                                        .children(t::AUTO_OPTIONS)
+                                                        .selected_index(usize::from(
+                                                            prefs.automatic,
+                                                        ))
+                                                        .on_click(cx.listener(
+                                                            |this, i: &usize, _, cx| {
+                                                                this.controller.configure(|p| {
+                                                                    p.automatic = *i == 1
+                                                                });
+                                                                cx.notify();
+                                                            },
+                                                        )),
+                                                ),
+                                            )
+                                            .child(
+                                                row(t::UPDATE_AUTO_DOWNLOAD, true).child(
+                                                    TabBar::new("auto-download-update")
+                                                        .segmented()
+                                                        .small()
+                                                        .children(t::AUTO_OPTIONS)
+                                                        .selected_index(usize::from(
+                                                            prefs.auto_download_update,
+                                                        ))
+                                                        .on_click(cx.listener(
+                                                            |this, i: &usize, _, cx| {
+                                                                this.controller
+                                                                    .set_auto_download_update(
+                                                                        *i == 1,
+                                                                    );
+                                                                cx.notify();
+                                                            },
+                                                        )),
+                                                ),
                                             ),
-                                        ),
                                     ),
                             )
                         }),
@@ -2373,8 +2433,7 @@ impl Limits {
 #[cfg(test)]
 mod tests {
     use super::{
-        Limits, MirrorKind, NetworkPolicy, Pages, Release, ensure_mirror_mut, map_network_error,
-        release_link, t,
+        Limits, MirrorKind, NetworkPolicy, Pages, ensure_mirror_mut, map_network_error, t,
     };
 
     #[test]
@@ -2400,29 +2459,6 @@ mod tests {
         assert!(!gh.enabled);
     }
 
-    #[test]
-    fn release_link_requires_an_available_update() {
-        let id = "settings-release-link";
-        assert!(release_link(id, Release::Current).is_none());
-        assert!(release_link(id, Release::Unavailable).is_none());
-        assert!(
-            release_link(
-                id,
-                Release::Available(rainfall_app::ReleaseInfo {
-                    version: "1.0.0".into(),
-                    title: "Rainfall v1.0.0".into(),
-                    notes: String::new(),
-                    page_url: format!("{}/releases/latest", rainfall_app::REPOSITORY),
-                    asset_name: None,
-                    download_url: None,
-                    asset_size: None,
-                    zip_sha256: None,
-                    exe_sha256: None,
-                })
-            )
-            .is_some()
-        );
-    }
     #[test]
     fn overview_reserves_ten_rows_regardless_of_task_count() {
         let mut pages = Pages::default();
