@@ -138,8 +138,9 @@ pub(super) struct Downloads {
 }
 
 fn stage_table_width(viewport: Pixels, rem: Pixels) -> Pixels {
-    // Stage uses `px_5()` (`2.5 rem` total horizontal gutter) + `2px` card border.
-    (viewport - rem * 2.5 - px(2.)).max(rem * 28.75)
+    // Stage uses `px_5()` (`2.5 rem` total horizontal gutter) + `2px` card border + `2px` slack
+    // so fractional rounding never triggers horizontal table overflow.
+    (viewport - rem * 2.5 - px(4.)).max(rem * 28.75)
 }
 
 fn widths(available: Pixels, rem: Pixels) -> [Pixels; 6] {
@@ -244,7 +245,6 @@ impl TableDelegate for Downloads {
             .resizable(false)
             .movable(false);
         match index {
-            0 => col.fixed_left(),
             1 | 3 | 4 => col.text_right(),
             _ => col,
         }
@@ -255,9 +255,18 @@ impl TableDelegate for Downloads {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
+        // 表头使用更轻量的次级前景色与 12px 中等字重，并通过列内边距拉大右对齐「大小」与左对齐「进度」的视觉间距。
         div()
             .w_full()
-            .text_color(cx.theme().foreground)
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(cx.theme().table_head_foreground)
+            .map(|el| match index {
+                0 => el.pl_2(),
+                1 | 3 | 4 => el.pr_3(),
+                2 => el.pl_3(),
+                _ => el.pr_2(),
+            })
             .child(t::COLUMNS[index].1)
     }
     fn render_td(
@@ -270,7 +279,14 @@ impl TableDelegate for Downloads {
         let Some(row) = self.list.row(i) else {
             return div().into_any_element();
         };
-        let text = |value: String| div().w_full().truncate().child(value).into_any_element();
+        let text = |value: String, right_padded: bool| {
+            div()
+                .w_full()
+                .when(right_padded, |el| el.pr_3())
+                .truncate()
+                .child(value)
+                .into_any_element()
+        };
         let id = row.id();
         match column {
             0 => {
@@ -285,6 +301,7 @@ impl TableDelegate for Downloads {
                             .map(|trace| (trace, true))
                     });
                 h_flex()
+                    .pl_2()
                     .gap_2()
                     .items_center()
                     .overflow_hidden()
@@ -316,6 +333,7 @@ impl TableDelegate for Downloads {
                 row.total()
                     .map(list::bytes)
                     .unwrap_or_else(|| t::UNKNOWN.into()),
+                true,
             ),
             2 => {
                 let percent = row.percent();
@@ -323,6 +341,7 @@ impl TableDelegate for Downloads {
                     .map(|value| format!("{}%", value.floor() as u32))
                     .unwrap_or_else(|| list::bytes(row.downloaded()));
                 h_flex()
+                    .pl_3()
                     .gap_2()
                     .w_full()
                     .child(
@@ -342,12 +361,15 @@ impl TableDelegate for Downloads {
                     )
                     .into_any_element()
             }
-            3 => text(if row.speed() > 0 {
-                list::rate(row.speed())
-            } else {
-                t::UNKNOWN.into()
-            }),
-            4 => text(list::eta(row)),
+            3 => text(
+                if row.speed() > 0 {
+                    list::rate(row.speed())
+                } else {
+                    t::UNKNOWN.into()
+                },
+                true,
+            ),
+            4 => text(list::eta(row), true),
             _ => {
                 use TaskState::*;
                 let icon = match row.state() {
@@ -364,6 +386,7 @@ impl TableDelegate for Downloads {
                 };
                 h_flex()
                     .w_full()
+                    .pr_2()
                     .justify_between()
                     .gap_1()
                     .child(
@@ -423,67 +446,84 @@ impl TableDelegate for Downloads {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        if !self.loaded {
-            return h_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .child(if self.failed {
-                    div()
-                        .text_color(cx.theme().danger)
-                        .child(t::NO_DATABASE)
-                        .into_any_element()
-                } else {
-                    kit::ShimmerHint::new(t::LOADING).into_any_element()
-                })
-                .into_any_element();
-        }
-        let no_tasks = self.list.total_count() == 0;
-        let query_empty = self.list.query.is_empty();
-        let shell = self.shell.clone();
-        v_flex()
+        render_empty_stage(
+            self.loaded,
+            self.failed,
+            self.list.total_count() == 0,
+            &self.list.query,
+            &self.shell,
+            cx,
+        )
+    }
+}
+
+fn render_empty_stage(
+    loaded: bool,
+    failed: bool,
+    no_tasks: bool,
+    query: &str,
+    shell: &WeakEntity<Shell>,
+    cx: &App,
+) -> AnyElement {
+    if !loaded {
+        return h_flex()
             .size_full()
             .items_center()
             .justify_center()
-            .gap_3()
-            .pb_10()
-            .text_color(cx.theme().muted_foreground)
-            .child(
-                Icon::new(if no_tasks {
-                    Glyph::Inbox
-                } else {
-                    Glyph::Search
-                })
-                .size_8(),
-            )
-            .child(div().max_w_96().truncate().child(if no_tasks {
-                t::EMPTY.to_owned()
-            } else if !query_empty {
-                t::no_match(&self.list.query)
+            .child(if failed {
+                div()
+                    .text_color(cx.theme().danger)
+                    .child(t::NO_DATABASE)
+                    .into_any_element()
             } else {
-                t::FILTER_EMPTY.to_owned()
-            }))
-            .child(if no_tasks {
-                new_button("empty-new")
-            } else if !query_empty {
-                Button::new("clear")
-                    .outline()
-                    .px_3()
-                    .label(t::CLEAR)
-                    .on_click(|_, w, cx| w.dispatch_action(Box::new(ClearSearch), cx))
-            } else {
-                Button::new("reset-filter")
-                    .outline()
-                    .px_3()
-                    .label(t::SHOW_ALL)
-                    .on_click(move |_, _, cx| {
-                        let _ = shell.update(cx, |this, cx| {
-                            this.set_status_filter(list::StatusFilter::All, cx);
-                        });
-                    })
+                kit::ShimmerHint::new(t::LOADING).into_any_element()
             })
-            .into_any_element()
+            .into_any_element();
     }
+    let query_empty = query.is_empty();
+    let shell = shell.clone();
+    v_flex()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .gap_3()
+        .pb_10()
+        .text_color(cx.theme().muted_foreground)
+        .child(
+            Icon::new(if no_tasks {
+                Glyph::Inbox
+            } else {
+                Glyph::Search
+            })
+            .size_8(),
+        )
+        .child(div().max_w_96().truncate().child(if no_tasks {
+            t::EMPTY.to_owned()
+        } else if !query_empty {
+            t::no_match(query)
+        } else {
+            t::FILTER_EMPTY.to_owned()
+        }))
+        .child(if no_tasks {
+            new_button("empty-new")
+        } else if !query_empty {
+            Button::new("clear")
+                .outline()
+                .px_3()
+                .label(t::CLEAR)
+                .on_click(|_, w, cx| w.dispatch_action(Box::new(ClearSearch), cx))
+        } else {
+            Button::new("reset-filter")
+                .outline()
+                .px_3()
+                .label(t::SHOW_ALL)
+                .on_click(move |_, _, cx| {
+                    let _ = shell.update(cx, |this, cx| {
+                        this.set_status_filter(list::StatusFilter::All, cx);
+                    });
+                })
+        })
+        .into_any_element()
 }
 
 fn new_button(id: &'static str) -> Button {
@@ -672,7 +712,17 @@ impl Shell {
 
     pub(super) fn downloads(&self, w: &Window, cx: &Context<Self>) -> impl IntoElement {
         let selected = self.selected(cx);
-        let q = self.table.read(cx).delegate().list.queue_summary();
+        let (q, show_empty_card, loaded, failed, no_tasks, query) = {
+            let d = self.table.read(cx).delegate();
+            (
+                d.list.queue_summary(),
+                d.loaded && d.list.count() == 0,
+                d.loaded,
+                d.failed,
+                d.list.total_count() == 0,
+                d.list.query.clone(),
+            )
+        };
         let show = hero::hero_fits_height(&self.pages, w.viewport_size().height / w.rem_size());
         v_flex()
             .relative()
@@ -706,7 +756,10 @@ impl Shell {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    .child(
+                    .child(if show_empty_card {
+                        // 无可见任务时直接居中展示空态引导，避免空表上悬着一条孤立表头和底部滚动条。
+                        render_empty_stage(loaded, failed, no_tasks, &query, &cx.weak_entity(), cx)
+                    } else {
                         div()
                             .id("downloads-table-stage")
                             .flex_1()
@@ -727,12 +780,15 @@ impl Shell {
                             .child(
                                 DataTable::new(&self.table)
                                     .accessibility_label(t::DOWNLOADS)
+                                    .header_row_height(px(30.))
+                                    .scrollbar_visible(true, false)
                                     .with_size(w.rem_size() * self.pages.row_height())
                                     .stripe(false)
                                     .bordered(false)
                                     .fixed_cols_border(false),
-                            ),
-                    ),
+                            )
+                            .into_any_element()
+                    }),
             )
             .when_some(self.inspected_id, |stage, id| {
                 stage

@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [0.6.78] - 2026-12-19
+
+- fix(ui): 精简下载任务表表头高度与列间距并移除底部横向滚动条
+
+变更文件：新增 0、修改 5、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/downloads.rs`
+
 ## [0.6.77] - 2026-12-19
 
 - fix(ui): 修复深色主题下开关按钮过白失真问题并统一清晰激活态配色
