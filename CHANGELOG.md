@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [0.6.70] - 2026-12-19
+
+- fix(ui): 优化液态玻璃下按钮圆角、留白比例与文字对比度
+
+变更文件：新增 0、修改 7、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/theme.rs`
+
 ## [0.6.69] - 2026-12-18
 
 - feat(ui): 新增左下角状态栏更新徽标、更新说明弹窗与一键重启安装交互

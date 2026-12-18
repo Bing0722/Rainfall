@@ -693,10 +693,10 @@ impl Palette {
                         let top = blend_hsla(
                             self.surface_elevated,
                             white,
-                            if dark { 0.08 } else { 0.60 },
-                            if dark { 0.72 } else { 0.80 },
+                            if dark { 0.08 } else { 0.62 },
+                            if dark { 0.78 } else { 0.85 },
                         );
-                        let bot = self.surface_card.opacity(if dark { 0.60 } else { 0.68 });
+                        let bot = self.surface_card.opacity(if dark { 0.70 } else { 0.76 });
                         (
                             linear_gradient(
                                 145.,
@@ -790,10 +790,10 @@ impl Palette {
                         let top = blend_hsla(
                             self.surface_elevated,
                             white,
-                            if dark { 0.06 } else { 0.50 },
-                            if dark { 0.58 } else { 0.72 },
+                            if dark { 0.08 } else { 0.56 },
+                            if dark { 0.72 } else { 0.82 },
                         );
-                        let bot = self.surface_card.opacity(if dark { 0.48 } else { 0.58 });
+                        let bot = self.surface_card.opacity(if dark { 0.64 } else { 0.72 });
                         (
                             linear_gradient(
                                 180.,
@@ -927,33 +927,34 @@ pub fn compile_for_backdrop(seeds: Seeds, backdrop: Backdrop) -> (ThemeColor, Pa
             s.overlay.with_alpha(if light { 0.42 } else { 0.045 }),
         ),
         Backdrop::Acrylic => (
-            bg.with_alpha(if light { 0.74 } else { 0.68 }),
-            card_rgb.with_alpha(if light { 0.80 } else { 0.70 }),
+            bg.with_alpha(if light { 0.78 } else { 0.72 }),
+            card_rgb.with_alpha(if light { 0.84 } else { 0.76 }),
         ),
         Backdrop::LiquidGlass => (
-            bg.with_alpha(if light { 0.68 } else { 0.62 }),
-            card_rgb.with_alpha(if light { 0.76 } else { 0.66 }),
+            bg.with_alpha(if light { 0.76 } else { 0.72 }),
+            card_rgb.with_alpha(if light { 0.82 } else { 0.76 }),
         ),
     };
 
+    // 控件圆角严格控制在 6px（明显小于紧凑按钮半高与水平内边距），
+    // 防止液态玻璃下圆角侵入小按钮与分段胶囊的中文文字区域（design-guides §Radius）。
     let (card_radius, control_radius) = match backdrop {
-        Backdrop::Acrylic => (px(16.), px(8.)),
-        Backdrop::LiquidGlass => (px(18.), px(9.)),
-        Backdrop::Opaque | Backdrop::Mica | Backdrop::MicaAlt => (px(14.), px(6.)),
+        Backdrop::Acrylic | Backdrop::LiquidGlass => (px(14.), px(6.)),
+        Backdrop::Opaque | Backdrop::Mica | Backdrop::MicaAlt => (px(12.), px(6.)),
     };
 
     let input_border = match backdrop {
         Backdrop::Acrylic | Backdrop::LiquidGlass => {
-            s.line.with_alpha(if light { 0.15 } else { 0.13 })
+            s.line.with_alpha(if light { 0.19 } else { 0.20 })
         }
         _ => input_border_rgb.to_hsla(),
     };
     let input_bg = match backdrop {
         Backdrop::Acrylic | Backdrop::LiquidGlass => {
             if light {
-                Rgb::hex(0xffffff).with_alpha(0.62)
+                Rgb::hex(0xffffff).with_alpha(0.74)
             } else {
-                s.overlay.with_alpha(0.065)
+                s.overlay.with_alpha(0.095)
             }
         }
         _ => input_fill_rgb.to_hsla(),
@@ -974,8 +975,14 @@ pub fn compile_for_backdrop(seeds: Seeds, backdrop: Backdrop) -> (ThemeColor, Pa
     c.sidebar_accent_foreground = seeds.text.to_hsla();
 
     c.foreground = seeds.text.to_hsla();
-    c.muted_foreground = seeds.muted.to_hsla();
-    c.secondary_foreground = readable_muted_rgb.to_hsla();
+    // 亚克力与液态玻璃穿透桌面背景时，适当提升次要与弱化文字对比度，保证界面清晰锐利。
+    if backdrop.has_ambient_glow() {
+        c.muted_foreground = Rgb::mix(seeds.text, seeds.muted, 0.26).to_hsla();
+        c.secondary_foreground = Rgb::mix(seeds.text, seeds.muted, 0.44).to_hsla();
+    } else {
+        c.muted_foreground = seeds.muted.to_hsla();
+        c.secondary_foreground = readable_muted_rgb.to_hsla();
+    }
     c.caret = seeds.chart.to_hsla();
 
     c.group_box = card_bg;
@@ -1208,7 +1215,7 @@ pub fn compile_for_backdrop(seeds: Seeds, backdrop: Backdrop) -> (ThemeColor, Pa
         control_radius,
     };
 
-    // 将材质解析后的浮层与分段槽底色回写到 ThemeColor，使原生 Popover / TabBar / Notification 保持一致。
+    // 将材质解析后的浮层、控件按钮与分段槽底色回写到 ThemeColor，使原生控件呈现一致的玻璃层次。
     if backdrop.has_ambient_glow() {
         let elevated = palette.surface(SurfaceTier::Elevated);
         let control = palette.surface(SurfaceTier::Control);
@@ -1217,6 +1224,9 @@ pub fn compile_for_backdrop(seeds: Seeds, backdrop: Backdrop) -> (ThemeColor, Pa
         c.tab_bar = control.solid_bg;
         c.tab_bar_segmented = control.solid_bg;
         c.tab_active = pill.solid_bg;
+        c.button = control.solid_bg;
+        c.button_hover = pill.solid_bg;
+        c.button_active = pill.solid_bg.opacity(0.96);
     }
 
     (c, palette)
@@ -1393,10 +1403,13 @@ pub fn sync(p: &Preferences, window: &mut Window, cx: &mut App) {
         theme.notification.placement = placement;
 
         if effective_backdrop.has_ambient_glow() {
-            // 将高密度磨砂渐变同步写入 ThemeTokens，使原生 Popover / 分段胶囊自动获得玻璃光泽。
+            // 将高密度磨砂渐变同步写入 ThemeTokens，使原生 Popover / Button / 分段胶囊自动获得玻璃光泽。
             theme.tokens.popover = ThemeToken::new(elevated.solid_bg, elevated.bg);
             theme.tokens.tab_bar_segmented = ThemeToken::new(control.solid_bg, control.bg);
             theme.tokens.tab_active = ThemeToken::new(pill.solid_bg, pill.bg);
+            theme.tokens.button = ThemeToken::new(control.solid_bg, control.bg);
+            theme.tokens.button_hover = ThemeToken::new(pill.solid_bg, pill.bg);
+            theme.tokens.button_active = ThemeToken::new(pill.solid_bg, pill.bg);
         }
     });
     window.set_background_appearance(effective_backdrop.window_appearance());
@@ -1477,6 +1490,10 @@ mod tests {
                 assert!(
                     overlay.solid_bg.a >= 0.95,
                     "模态弹窗必须保持 >=95% 磨砂浓度防止背景文字透穿"
+                );
+                assert!(
+                    palette.control_radius <= px(6.),
+                    "控件圆角不得大于 6px，防止挤压紧凑按钮中的中文文字与图标"
                 );
                 assert!(colors.overlay.a >= 0.30);
             }

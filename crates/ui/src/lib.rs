@@ -592,9 +592,10 @@ impl Shell {
                         .justify_end()
                         .gap_1p5()
                         .child(
-                            div().w_48().min_w_0().child(kit::styled_input(
+                            div().w(rems(13.5)).min_w_0().child(kit::styled_input(
                                 Input::new(&self.search)
-                                    .xsmall()
+                                    .small()
+                                    .h_7()
                                     .cleanable(true)
                                     .prefix(Icon::new(Glyph::Search).xsmall().text_color(muted))
                                     .suffix(
@@ -800,8 +801,9 @@ impl Render for Shell {
                 shell.child(
                     h_flex()
                         .px_5()
-                        .h_9()
+                        .h_10()
                         .flex_none()
+                        .items_center()
                         .justify_between()
                         .gap_4()
                         .child(self.filter_pills(window, cx))
