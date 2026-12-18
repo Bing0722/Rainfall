@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [0.6.51] - 2026-12-18
+
+- feat(ui): 支持亚克力与液态玻璃材质、柔化输入框边框并优化 Windows 字体栈
+
+变更文件：新增 0、修改 5、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/theme.rs`
+
 ## [0.6.50] - 2026-12-18
 
 - feat(app): 扩展窗口材质与通知位置偏好并同步设计规格

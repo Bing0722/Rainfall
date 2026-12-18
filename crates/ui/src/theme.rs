@@ -1,26 +1,25 @@
-//! Five-seed Whisper-Surface palette engine, built-in presets, and share codes.
+//! 五种子派生调色板引擎、材质表面配方、Windows 字体栈与短码解析。
 //!
-//! Raw hex literals are restricted to preset seed definitions in this module.
-//! All views and custom elements consume resolved semantic tokens via `cx.theme()`
-//! and [`Palette`].
+//! 裸十六进制字面量仅允许出现在本模块的预设种子定义中；其余视图与组件统一通过
+//! `cx.theme()` 与 [`Palette`] 读取语义令牌与材质无关的 [`SurfaceRecipe`]。
 
 use gpui_kit::{
-    App, FontFeatures, Global, Hsla, Pixels, Rgba, Window, WindowAppearance,
-    WindowBackgroundAppearance,
-    component::{Theme, ThemeColor, ThemeMode},
-    px,
+    Anchor, App, Background, BoxShadow, Font, FontFallbacks, FontFeatures, FontStyle, FontWeight,
+    Global, Hsla, Pixels, Rgba, SharedString, Window, WindowAppearance, WindowBackgroundAppearance,
+    component::{Theme, ThemeColor, ThemeMode, ThemeToken},
+    font, linear_color_stop, linear_gradient, point, px,
 };
 use rainfall_app::Preferences;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
-/// Cached OpenType tabular-numeral (`tnum`) feature list to avoid per-frame allocation.
+/// 缓存 OpenType 等宽数字（`tnum`）特性，避免高频刷新时产生每帧分配或数字横向跳动。
 pub fn tabular() -> FontFeatures {
     static TNUM: LazyLock<FontFeatures> =
         LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])));
     TNUM.clone()
 }
 
-/// 24-bit sRGB color used exclusively by the deterministic palette compiler.
+/// 24 位 sRGB 颜色，专供确定性五种子调色板编译器使用。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Rgb(pub [u8; 3]);
@@ -56,7 +55,7 @@ impl Rgb {
         format!("{:02X}{:02X}{:02X}", self.0[0], self.0[1], self.0[2])
     }
 
-    /// Composite `src` over `base` with `alpha` in `[0.0, 1.0]`.
+    /// 在 sRGB 空间以不透明度 `alpha` 将 `src` 叠合在 `base` 之上。
     pub fn mix(src: Self, base: Self, alpha: f32) -> Self {
         let a = alpha.clamp(0.0, 1.0);
         let channel = |s: u8, b: u8| -> u8 {
@@ -71,7 +70,7 @@ impl Rgb {
         ])
     }
 
-    /// Perceived brightness threshold (`Y > 0.60`) that triggers light-polarity flip.
+    /// 感知亮度阈值（`Y > 0.60`），用于触发浅色极性自动翻转。
     pub fn is_light(self) -> bool {
         let [r, g, b] = self.0.map(f32::from);
         (0.299 * r + 0.587 * g + 0.114 * b) / 255.0 > 0.60
@@ -98,7 +97,98 @@ impl Rgb {
     }
 }
 
-/// Built-in theme presets matching `docs/08-视觉主题与配色.md` §3.
+/// 按比例混合两个 `Hsla` 颜色并指定输出透明度，用于构造带折射高光的磨砂渐变。
+fn blend_hsla(base: Hsla, tint: Hsla, ratio: f32, alpha: f32) -> Hsla {
+    let r = ratio.clamp(0.0, 1.0);
+    let a_rgba: Rgba = base.into();
+    let b_rgba: Rgba = tint.into();
+    Rgba {
+        r: a_rgba.r + (b_rgba.r - a_rgba.r) * r,
+        g: a_rgba.g + (b_rgba.g - a_rgba.g) * r,
+        b: a_rgba.b + (b_rgba.b - a_rgba.b) * r,
+        a: alpha.clamp(0.0, 1.0),
+    }
+    .into()
+}
+
+/// 窗口与卡片材质类型（映射自 `Preferences::backdrop`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Backdrop {
+    /// 纯色（静默微浮层基线，零额外合成开销）。
+    #[default]
+    Opaque,
+    /// Windows 11 原生云母材质。
+    Mica,
+    /// Windows 11 深层云母材质。
+    MicaAlt,
+    /// 半透明磨砂亚克力材质（浮层自动提升浓度防透穿）。
+    Acrylic,
+    /// 液态玻璃材质（折射渐变、镜面高光与高可读厚磨砂浮层）。
+    LiquidGlass,
+}
+
+impl Backdrop {
+    pub fn from_preference(index: usize) -> Self {
+        match index {
+            1 => Self::Mica,
+            2 => Self::MicaAlt,
+            3 => Self::Acrylic,
+            4 => Self::LiquidGlass,
+            _ => Self::Opaque,
+        }
+    }
+
+    pub fn window_appearance(self) -> WindowBackgroundAppearance {
+        match self {
+            Self::Opaque => WindowBackgroundAppearance::Opaque,
+            Self::Mica => WindowBackgroundAppearance::MicaBackdrop,
+            Self::MicaAlt => WindowBackgroundAppearance::MicaAltBackdrop,
+            Self::Acrylic | Self::LiquidGlass => WindowBackgroundAppearance::Blurred,
+        }
+    }
+
+    /// 是否在根画布背后铺设柔和环境光晕，以增强亚克力与液态玻璃的折射层次。
+    pub fn has_ambient_glow(self) -> bool {
+        matches!(self, Self::Acrylic | Self::LiquidGlass)
+    }
+
+    pub fn is_translucent(self) -> bool {
+        self != Self::Opaque
+    }
+}
+
+/// 语义表面层级：所有卡片、控件与浮层按层级向 [`Palette::surface`] 请求配方，与具体材质解耦。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SurfaceTier {
+    /// 主内容卡片（概况带、任务表舞台、统计卡片、设置分组卡）。
+    Card,
+    /// 非模态轻浮层（Toast 通知、外观速调 `Popover`、上下文菜单）。
+    Elevated,
+    /// 模态与半模态浮层（`Dialog`、`AlertDialog`、右侧任务详情抽屉）。
+    Overlay,
+    /// 控件槽位（分段控件外槽、输入框凹槽、次级按钮）。
+    Control,
+    /// 分段选择器激活胶囊。
+    ActivePill,
+}
+
+/// [`Palette::surface`] 解析出的完整材质绘制配方。
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct SurfaceRecipe {
+    pub bg: Background,
+    /// 供需要单色合成或 `ThemeColor` 桥接的原生组件使用的代表色。
+    pub solid_bg: Hsla,
+    pub border: Hsla,
+    pub radius: Pixels,
+    pub shadows: Vec<BoxShadow>,
+    /// 亚克力与液态玻璃卡片/浮层顶部的 1 px 镜面高光条。
+    pub top_specular: Option<Hsla>,
+}
+
+/// 内置三套主题预设（见 `docs/08-视觉主题与配色.md` §3）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Preset {
@@ -145,7 +235,7 @@ impl Preset {
     }
 }
 
-/// The five customizable seed colors that deterministically drive the entire UI palette.
+/// 驱动全量界面令牌的五个可自定义种子色。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Seeds {
@@ -175,8 +265,7 @@ impl Seeds {
         )
     }
 
-    /// Parses `RF1-<ACCENT>-<CHART>-<BG>-<TEXT>-<MUTED>` as well as Token Monitor
-    /// `TM1-<ACCENT>-<BG>-<TEXT>-<MUTED>` and `TM2-<ACCENT>-<BG>-<TEXT>-<MUTED>-<CHART>`.
+    /// 解析 `RF1-<ACCENT>-<CHART>-<BG>-<TEXT>-<MUTED>` 以及 Token Monitor 的 `TM1` / `TM2` 短码。
     pub fn decode_code(input: &str) -> Result<Self, CodeError> {
         let code = input.trim();
         let mut parts = code.split('-');
@@ -288,30 +377,507 @@ fn surfaces_for(bg: Rgb) -> Surfaces {
     }
 }
 
-/// Extended Whisper-Surface tokens stored as a GPUI [`Global`] alongside `cx.theme()`.
+/// 挂在 GPUI 全局上的扩展主题令牌与材质表面解析器，与 `cx.theme()` 同步更新。
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct Palette {
     pub seeds: Seeds,
     pub light: bool,
+    pub backdrop: Backdrop,
     pub hero_number: Hsla,
     pub card_bg: Hsla,
     pub card_border: Hsla,
     pub line_strong: Hsla,
     pub ribbon_pending: Hsla,
     pub live_dot: Hsla,
+    /// 输入框微凹底色（替代生硬默认底色，避免外边框显得突兀）。
+    pub input_bg: Hsla,
+    /// 输入框悬停柔和描边。
+    pub input_hover_border: Hsla,
+    /// 卡片与浮层用于计算磨砂/玻璃渐变的基准表面色。
+    pub surface_card: Hsla,
+    pub surface_elevated: Hsla,
+    pub surface_control: Hsla,
+    pub surface_pill: Hsla,
+    /// 阴影墨色（浅色模式带冷靛色相，暗色模式纯黑）。
+    pub shadow_ink: Hsla,
+    /// 亚克力与液态玻璃画布背后的柔和环境光晕色，完全由当前种子派生。
+    pub ambient_a: Hsla,
+    pub ambient_b: Hsla,
+    pub card_radius: Pixels,
+    pub control_radius: Pixels,
 }
 
 impl Global for Palette {}
 
 impl Default for Palette {
     fn default() -> Self {
-        compile(Preset::Dark.seeds(), false).1
+        compile_for_backdrop(Preset::Dark.seeds(), Backdrop::Opaque).1
     }
 }
 
-/// Pure deterministic compiler from 5 seeds into `(ThemeColor, Palette)`.
+impl Palette {
+    /// 按语义层级解析当前材质下的完整表面配方（背景、描边、圆角、阴影与镜面高光）。
+    ///
+    /// 在亚克力与液态玻璃材质下，卡片保持通透玻璃光泽，而浮在文字之上的 `Elevated` /
+    /// `Overlay` 自动切换为 94%–97% 高密度着墨磨砂，避免因 Windows DWM 不对应用内部做逐层模糊
+    /// 而造成背景文字透穿。
+    pub fn surface(&self, tier: SurfaceTier) -> SurfaceRecipe {
+        let dark = !self.light;
+        let white = Rgb::hex(0xffffff).to_hsla();
+        let ink = self.shadow_ink;
+        let card_r = self.card_radius;
+        let ctrl_r = self.control_radius;
+        let pill_r = (ctrl_r - px(2.)).max(px(4.));
+
+        match self.backdrop {
+            Backdrop::Opaque => {
+                let (solid_bg, border, radius, shadows) = match tier {
+                    SurfaceTier::Card => (
+                        self.card_bg,
+                        self.card_border,
+                        card_r,
+                        if dark {
+                            Vec::new()
+                        } else {
+                            // 浅色实底极轻投影增强卡片与纯白画布的微层次
+                            vec![BoxShadow {
+                                color: ink.opacity(0.045),
+                                offset: point(px(0.), px(2.)),
+                                blur_radius: px(8.),
+                                spread_radius: px(-2.),
+                                inset: false,
+                            }]
+                        },
+                    ),
+                    SurfaceTier::Elevated => (
+                        self.surface_elevated,
+                        self.line_strong,
+                        card_r,
+                        vec![BoxShadow {
+                            color: ink.opacity(if dark { 0.42 } else { 0.14 }),
+                            offset: point(px(0.), px(10.)),
+                            blur_radius: px(24.),
+                            spread_radius: px(-6.),
+                            inset: false,
+                        }],
+                    ),
+                    SurfaceTier::Overlay => (
+                        self.surface_elevated,
+                        self.line_strong,
+                        card_r,
+                        vec![BoxShadow {
+                            color: ink.opacity(if dark { 0.56 } else { 0.20 }),
+                            offset: point(px(0.), px(18.)),
+                            blur_radius: px(38.),
+                            spread_radius: px(-8.),
+                            inset: false,
+                        }],
+                    ),
+                    SurfaceTier::Control => {
+                        (self.surface_control, self.card_border, ctrl_r, vec![])
+                    }
+                    SurfaceTier::ActivePill => {
+                        (self.surface_pill, self.card_border, pill_r, vec![])
+                    }
+                };
+                SurfaceRecipe {
+                    bg: solid_bg.into(),
+                    solid_bg,
+                    border,
+                    radius,
+                    shadows,
+                    top_specular: None,
+                }
+            }
+
+            Backdrop::Mica | Backdrop::MicaAlt => {
+                let (solid_bg, border, radius, shadows) = match tier {
+                    SurfaceTier::Card => (
+                        self.card_bg,
+                        self.card_border,
+                        card_r,
+                        vec![BoxShadow {
+                            color: ink.opacity(if dark { 0.20 } else { 0.06 }),
+                            offset: point(px(0.), px(2.)),
+                            blur_radius: px(10.),
+                            spread_radius: px(-2.),
+                            inset: false,
+                        }],
+                    ),
+                    SurfaceTier::Elevated => (
+                        self.surface_elevated
+                            .opacity(if dark { 0.95 } else { 0.97 }),
+                        self.line_strong,
+                        card_r,
+                        vec![BoxShadow {
+                            color: ink.opacity(if dark { 0.42 } else { 0.15 }),
+                            offset: point(px(0.), px(10.)),
+                            blur_radius: px(24.),
+                            spread_radius: px(-6.),
+                            inset: false,
+                        }],
+                    ),
+                    SurfaceTier::Overlay => (
+                        self.surface_elevated
+                            .opacity(if dark { 0.97 } else { 0.98 }),
+                        self.line_strong,
+                        card_r,
+                        vec![BoxShadow {
+                            color: ink.opacity(if dark { 0.54 } else { 0.22 }),
+                            offset: point(px(0.), px(18.)),
+                            blur_radius: px(38.),
+                            spread_radius: px(-8.),
+                            inset: false,
+                        }],
+                    ),
+                    SurfaceTier::Control => (
+                        self.surface_control.opacity(if dark { 0.78 } else { 0.84 }),
+                        self.card_border,
+                        ctrl_r,
+                        Vec::new(),
+                    ),
+                    SurfaceTier::ActivePill => (
+                        self.surface_pill.opacity(0.95),
+                        self.card_border,
+                        pill_r,
+                        Vec::new(),
+                    ),
+                };
+                SurfaceRecipe {
+                    bg: solid_bg.into(),
+                    solid_bg,
+                    border,
+                    radius,
+                    shadows,
+                    top_specular: None,
+                }
+            }
+
+            Backdrop::Acrylic => {
+                let top_rim = white.opacity(if dark { 0.16 } else { 0.72 });
+                let (bg, solid_bg, border, radius, shadows) = match tier {
+                    SurfaceTier::Card => {
+                        let top = self.surface_card.opacity(if dark { 0.74 } else { 0.84 });
+                        let bot = self.surface_card.opacity(if dark { 0.62 } else { 0.74 });
+                        (
+                            linear_gradient(
+                                180.,
+                                linear_color_stop(top, 0.0),
+                                linear_color_stop(bot, 1.0),
+                            ),
+                            top,
+                            if dark {
+                                white.opacity(0.13)
+                            } else {
+                                white.opacity(0.72)
+                            },
+                            card_r,
+                            vec![
+                                BoxShadow {
+                                    color: top_rim,
+                                    offset: point(px(0.), px(1.)),
+                                    blur_radius: px(0.),
+                                    spread_radius: px(0.),
+                                    inset: true,
+                                },
+                                BoxShadow {
+                                    color: ink.opacity(if dark { 0.30 } else { 0.10 }),
+                                    offset: point(px(0.), px(8.)),
+                                    blur_radius: px(24.),
+                                    spread_radius: px(-8.),
+                                    inset: false,
+                                },
+                            ],
+                        )
+                    }
+                    SurfaceTier::Elevated | SurfaceTier::Overlay => {
+                        let is_modal = matches!(tier, SurfaceTier::Overlay);
+                        let (a_top, a_bot) = if is_modal {
+                            if dark { (0.96, 0.94) } else { (0.97, 0.95) }
+                        } else if dark {
+                            (0.95, 0.92)
+                        } else {
+                            (0.96, 0.93)
+                        };
+                        let top = blend_hsla(
+                            self.surface_elevated,
+                            white,
+                            if dark { 0.05 } else { 0.25 },
+                            a_top,
+                        );
+                        let bot = self.surface_elevated.opacity(a_bot);
+                        (
+                            linear_gradient(
+                                180.,
+                                linear_color_stop(top, 0.0),
+                                linear_color_stop(bot, 1.0),
+                            ),
+                            top,
+                            if dark {
+                                white.opacity(if is_modal { 0.22 } else { 0.17 })
+                            } else {
+                                white.opacity(0.84)
+                            },
+                            card_r,
+                            vec![
+                                BoxShadow {
+                                    color: top_rim,
+                                    offset: point(px(0.), px(1.)),
+                                    blur_radius: px(0.),
+                                    spread_radius: px(0.),
+                                    inset: true,
+                                },
+                                BoxShadow {
+                                    color: ink.opacity(if dark { 0.52 } else { 0.20 }),
+                                    offset: point(px(0.), px(if is_modal { 18. } else { 12. })),
+                                    blur_radius: px(if is_modal { 40. } else { 28. }),
+                                    spread_radius: px(-8.),
+                                    inset: false,
+                                },
+                            ],
+                        )
+                    }
+                    SurfaceTier::Control => {
+                        let c = self.surface_control.opacity(if dark { 0.58 } else { 0.70 });
+                        (
+                            c.into(),
+                            c,
+                            if dark {
+                                white.opacity(0.11)
+                            } else {
+                                white.opacity(0.58)
+                            },
+                            ctrl_r,
+                            Vec::new(),
+                        )
+                    }
+                    SurfaceTier::ActivePill => {
+                        let p = self
+                            .surface_elevated
+                            .opacity(if dark { 0.90 } else { 0.96 });
+                        (
+                            p.into(),
+                            p,
+                            top_rim,
+                            pill_r,
+                            vec![BoxShadow {
+                                color: ink.opacity(if dark { 0.24 } else { 0.10 }),
+                                offset: point(px(0.), px(2.)),
+                                blur_radius: px(6.),
+                                spread_radius: px(0.),
+                                inset: false,
+                            }],
+                        )
+                    }
+                };
+                SurfaceRecipe {
+                    bg,
+                    solid_bg,
+                    border,
+                    radius,
+                    shadows,
+                    top_specular: Some(top_rim),
+                }
+            }
+
+            Backdrop::LiquidGlass => {
+                // 液态玻璃双层清晰度设计：
+                // 1) 主内容卡片保留斜向折射渐变 + 1px 镜面内高光 + 浮雕双阴影；
+                // 2) 悬浮弹出层（Popover / Toast / Dialog / Inspector）采用 94%-97% 着墨厚磨砂，
+                //    保证叠加在密集任务表之上仍清晰锐利、不透穿。
+                let spec_hi = white.opacity(if dark { 0.28 } else { 0.86 });
+                let spec_edge = white.opacity(if dark { 0.20 } else { 0.68 });
+                let (bg, solid_bg, border, radius, shadows) = match tier {
+                    SurfaceTier::Card => {
+                        let top = blend_hsla(
+                            self.surface_elevated,
+                            white,
+                            if dark { 0.08 } else { 0.60 },
+                            if dark { 0.72 } else { 0.80 },
+                        );
+                        let bot = self.surface_card.opacity(if dark { 0.60 } else { 0.68 });
+                        (
+                            linear_gradient(
+                                145.,
+                                linear_color_stop(top, 0.0),
+                                linear_color_stop(bot, 1.0),
+                            ),
+                            top,
+                            spec_edge,
+                            card_r,
+                            vec![
+                                BoxShadow {
+                                    color: spec_hi,
+                                    offset: point(px(0.), px(1.)),
+                                    blur_radius: px(1.),
+                                    spread_radius: px(0.),
+                                    inset: true,
+                                },
+                                BoxShadow {
+                                    color: ink.opacity(if dark { 0.20 } else { 0.05 }),
+                                    offset: point(px(0.), px(2.)),
+                                    blur_radius: px(4.),
+                                    spread_radius: px(0.),
+                                    inset: false,
+                                },
+                                BoxShadow {
+                                    color: ink.opacity(if dark { 0.42 } else { 0.18 }),
+                                    offset: point(px(0.), px(14.)),
+                                    blur_radius: px(28.),
+                                    spread_radius: px(-12.),
+                                    inset: false,
+                                },
+                            ],
+                        )
+                    }
+                    SurfaceTier::Elevated | SurfaceTier::Overlay => {
+                        let is_modal = matches!(tier, SurfaceTier::Overlay);
+                        let (a_top, a_bot) = if is_modal {
+                            if dark { (0.96, 0.94) } else { (0.97, 0.95) }
+                        } else if dark {
+                            (0.95, 0.92)
+                        } else {
+                            (0.96, 0.93)
+                        };
+                        let top = blend_hsla(
+                            self.surface_elevated,
+                            white,
+                            if dark { 0.09 } else { 0.45 },
+                            a_top,
+                        );
+                        let bot = blend_hsla(self.surface_card, self.surface_elevated, 0.74, a_bot);
+                        let rim_border = white.opacity(if dark {
+                            if is_modal { 0.32 } else { 0.26 }
+                        } else {
+                            0.88
+                        });
+                        (
+                            linear_gradient(
+                                155.,
+                                linear_color_stop(top, 0.0),
+                                linear_color_stop(bot, 1.0),
+                            ),
+                            top,
+                            rim_border,
+                            card_r,
+                            vec![
+                                BoxShadow {
+                                    color: spec_hi,
+                                    offset: point(px(0.), px(1.)),
+                                    blur_radius: px(1.),
+                                    spread_radius: px(0.),
+                                    inset: true,
+                                },
+                                BoxShadow {
+                                    color: ink.opacity(if dark { 0.28 } else { 0.08 }),
+                                    offset: point(px(0.), px(4.)),
+                                    blur_radius: px(10.),
+                                    spread_radius: px(0.),
+                                    inset: false,
+                                },
+                                BoxShadow {
+                                    color: ink.opacity(if dark { 0.62 } else { 0.26 }),
+                                    offset: point(px(0.), px(if is_modal { 24. } else { 16. })),
+                                    blur_radius: px(if is_modal { 48. } else { 32. }),
+                                    spread_radius: px(-10.),
+                                    inset: false,
+                                },
+                            ],
+                        )
+                    }
+                    SurfaceTier::Control => {
+                        let top = blend_hsla(
+                            self.surface_elevated,
+                            white,
+                            if dark { 0.06 } else { 0.50 },
+                            if dark { 0.58 } else { 0.72 },
+                        );
+                        let bot = self.surface_card.opacity(if dark { 0.48 } else { 0.58 });
+                        (
+                            linear_gradient(
+                                180.,
+                                linear_color_stop(top, 0.0),
+                                linear_color_stop(bot, 1.0),
+                            ),
+                            top,
+                            spec_edge,
+                            ctrl_r,
+                            vec![BoxShadow {
+                                color: spec_hi.opacity(0.65),
+                                offset: point(px(0.), px(1.)),
+                                blur_radius: px(0.),
+                                spread_radius: px(0.),
+                                inset: true,
+                            }],
+                        )
+                    }
+                    SurfaceTier::ActivePill => {
+                        let top = blend_hsla(
+                            self.surface_elevated,
+                            white,
+                            if dark { 0.18 } else { 0.78 },
+                            if dark { 0.90 } else { 0.96 },
+                        );
+                        let bot = blend_hsla(
+                            self.surface_elevated,
+                            white,
+                            if dark { 0.08 } else { 0.45 },
+                            if dark { 0.82 } else { 0.90 },
+                        );
+                        (
+                            linear_gradient(
+                                180.,
+                                linear_color_stop(top, 0.0),
+                                linear_color_stop(bot, 1.0),
+                            ),
+                            top,
+                            spec_hi,
+                            pill_r,
+                            vec![
+                                BoxShadow {
+                                    color: spec_hi,
+                                    offset: point(px(0.), px(1.)),
+                                    blur_radius: px(0.),
+                                    spread_radius: px(0.),
+                                    inset: true,
+                                },
+                                BoxShadow {
+                                    color: ink.opacity(if dark { 0.30 } else { 0.12 }),
+                                    offset: point(px(0.), px(2.)),
+                                    blur_radius: px(8.),
+                                    spread_radius: px(-2.),
+                                    inset: false,
+                                },
+                            ],
+                        )
+                    }
+                };
+                SurfaceRecipe {
+                    bg,
+                    solid_bg,
+                    border,
+                    radius,
+                    shadows,
+                    top_specular: Some(spec_hi),
+                }
+            }
+        }
+    }
+}
+
+/// 兼容旧签名的编译入口：`translucent_backdrop` 为真时按 `Backdrop::Mica` 处理。
 pub fn compile(seeds: Seeds, translucent_backdrop: bool) -> (ThemeColor, Palette) {
+    let backdrop = if translucent_backdrop {
+        Backdrop::Mica
+    } else {
+        Backdrop::Opaque
+    };
+    compile_for_backdrop(seeds, backdrop)
+}
+
+/// 纯函数确定性编译器：从五种子与材质类型派生 `(ThemeColor, Palette)`。
+pub fn compile_for_backdrop(seeds: Seeds, backdrop: Backdrop) -> (ThemeColor, Palette) {
     let light = seeds.bg.is_light();
     let s = surfaces_for(seeds.bg);
     let base = if light {
@@ -327,6 +893,10 @@ pub fn compile(seeds: Seeds, translucent_backdrop: bool) -> (ThemeColor, Palette
     let row_divider_rgb = Rgb::mix(s.line, bg, 0.060);
     let border_rgb = Rgb::mix(s.line, bg, 0.138);
     let line_strong_rgb = Rgb::mix(s.line, bg, 0.238);
+    // 输入框使用更柔和的发丝边（8.8% 暗色 / 10.5% 浅色），消除原有 13.8% 线框的生硬感。
+    let input_border_rgb = Rgb::mix(s.line, bg, if light { 0.105 } else { 0.088 });
+    let input_hover_rgb = Rgb::mix(s.line, bg, if light { 0.185 } else { 0.165 });
+    let input_fill_rgb = Rgb::mix(s.overlay, bg, if light { 0.032 } else { 0.038 });
     let control_rgb = Rgb::mix(s.overlay, bg, 0.049);
     let segmented_rgb = Rgb::mix(s.overlay, bg, 0.045);
     let pill_active_rgb = Rgb::mix(s.overlay, bg, if light { 0.085 } else { 0.115 });
@@ -350,23 +920,53 @@ pub fn compile(seeds: Seeds, translucent_backdrop: bool) -> (ThemeColor, Palette
     let scroll_thumb_rgb = Rgb::mix(s.overlay, bg, if light { 0.22 } else { 0.24 });
     let scroll_hover_rgb = Rgb::mix(s.overlay, bg, if light { 0.34 } else { 0.36 });
 
-    // Root surfaces: transparent alpha only when Windows 11 Mica backdrop is requested.
-    let root_bg = if translucent_backdrop {
-        bg.with_alpha(if light { 0.78 } else { 0.72 })
-    } else {
-        bg.to_hsla()
+    let (root_bg, card_bg) = match backdrop {
+        Backdrop::Opaque => (bg.to_hsla(), card_rgb.to_hsla()),
+        Backdrop::Mica | Backdrop::MicaAlt => (
+            bg.with_alpha(if light { 0.78 } else { 0.72 }),
+            s.overlay.with_alpha(if light { 0.42 } else { 0.045 }),
+        ),
+        Backdrop::Acrylic => (
+            bg.with_alpha(if light { 0.74 } else { 0.68 }),
+            card_rgb.with_alpha(if light { 0.80 } else { 0.70 }),
+        ),
+        Backdrop::LiquidGlass => (
+            bg.with_alpha(if light { 0.68 } else { 0.62 }),
+            card_rgb.with_alpha(if light { 0.76 } else { 0.66 }),
+        ),
     };
-    let card_bg = if translucent_backdrop {
-        s.overlay.with_alpha(if light { 0.42 } else { 0.045 })
-    } else {
-        card_rgb.to_hsla()
+
+    let (card_radius, control_radius) = match backdrop {
+        Backdrop::Acrylic => (px(16.), px(8.)),
+        Backdrop::LiquidGlass => (px(18.), px(9.)),
+        Backdrop::Opaque | Backdrop::Mica | Backdrop::MicaAlt => (px(14.), px(6.)),
+    };
+
+    let input_border = match backdrop {
+        Backdrop::Acrylic | Backdrop::LiquidGlass => {
+            s.line.with_alpha(if light { 0.15 } else { 0.13 })
+        }
+        _ => input_border_rgb.to_hsla(),
+    };
+    let input_bg = match backdrop {
+        Backdrop::Acrylic | Backdrop::LiquidGlass => {
+            if light {
+                Rgb::hex(0xffffff).with_alpha(0.62)
+            } else {
+                s.overlay.with_alpha(0.065)
+            }
+        }
+        _ => input_fill_rgb.to_hsla(),
     };
 
     c.background = root_bg;
     c.title_bar = root_bg;
-    c.title_bar_border = border_rgb.to_hsla();
+    c.title_bar_border = match backdrop {
+        Backdrop::Acrylic | Backdrop::LiquidGlass => s.line.with_alpha(0.10),
+        _ => border_rgb.to_hsla(),
+    };
     c.status_bar = root_bg;
-    c.status_bar_border = border_rgb.to_hsla();
+    c.status_bar_border = c.title_bar_border;
     c.sidebar = card_bg;
     c.sidebar_border = card_border_rgb.to_hsla();
     c.sidebar_foreground = seeds.text.to_hsla();
@@ -376,7 +976,7 @@ pub fn compile(seeds: Seeds, translucent_backdrop: bool) -> (ThemeColor, Palette
     c.foreground = seeds.text.to_hsla();
     c.muted_foreground = seeds.muted.to_hsla();
     c.secondary_foreground = readable_muted_rgb.to_hsla();
-    c.caret = seeds.accent.to_hsla();
+    c.caret = seeds.chart.to_hsla();
 
     c.group_box = card_bg;
     c.group_box_foreground = seeds.text.to_hsla();
@@ -387,7 +987,7 @@ pub fn compile(seeds: Seeds, translucent_backdrop: bool) -> (ThemeColor, Palette
     c.description_list_label_foreground = seeds.muted.to_hsla();
 
     c.border = border_rgb.to_hsla();
-    c.input = border_rgb.to_hsla();
+    c.input = input_border;
     c.drag_border = line_strong_rgb.to_hsla();
 
     c.muted = track_rgb.to_hsla();
@@ -403,8 +1003,9 @@ pub fn compile(seeds: Seeds, translucent_backdrop: bool) -> (ThemeColor, Palette
 
     c.accent = selected_rgb.to_hsla();
     c.accent_foreground = seeds.text.to_hsla();
-    c.selection = seeds.accent.with_alpha(0.28);
-    c.ring = seeds.accent.to_hsla();
+    c.selection = seeds.chart.with_alpha(0.28);
+    // 聚焦描边改用柔和图表强调混色（配合 `theme.focus_ring = false` 只画 1px 清晰描边，不再弹出 3px 粗光圈）。
+    c.ring = Rgb::mix(seeds.chart, seeds.accent, 0.30).with_alpha(if light { 0.72 } else { 0.80 });
 
     let primary_fg = if seeds.accent.is_light() {
         if bg.is_light() {
@@ -447,20 +1048,26 @@ pub fn compile(seeds: Seeds, translucent_backdrop: bool) -> (ThemeColor, Palette
         seeds.accent.to_hsla()
     };
 
-    c.table = card_bg;
-    c.table_head = card_bg;
+    // 表格底色在亚克力与液态玻璃下设为透明，让外层卡片的折射渐变与高光自然贯穿整张表。
+    let table_bg = if backdrop.has_ambient_glow() {
+        gpui_kit::transparent_black()
+    } else {
+        card_bg
+    };
+    c.table = table_bg;
+    c.table_head = table_bg;
     c.table_head_foreground = readable_muted_rgb.to_hsla();
-    c.table_even = card_bg;
+    c.table_even = table_bg;
     c.table_hover = hover_rgb.to_hsla();
     c.table_active = selected_rgb.to_hsla();
     c.table_active_border = selected_border_rgb.to_hsla();
     c.table_row_border = row_divider_rgb.to_hsla();
-    c.table_foot = card_bg;
+    c.table_foot = table_bg;
     c.table_foot_foreground = seeds.muted.to_hsla();
 
-    c.list = card_bg;
-    c.list_head = card_bg;
-    c.list_even = card_bg;
+    c.list = table_bg;
+    c.list_head = table_bg;
+    c.list_even = table_bg;
     c.list_hover = hover_rgb.to_hsla();
     c.list_active = selected_rgb.to_hsla();
     c.list_active_border = selected_border_rgb.to_hsla();
@@ -485,7 +1092,7 @@ pub fn compile(seeds: Seeds, translucent_backdrop: bool) -> (ThemeColor, Palette
     c.chart_grid = row_divider_rgb.to_hsla();
     c.progress_bar = seeds.chart.to_hsla();
 
-    // Semantic status colors stay decoupled from custom `accent` (`docs/08` §4).
+    // 独立语义状态色严格与自定义 `accent` 解耦（`docs/08` §4）。
     let (success, info, warning, yellow, magenta, danger, status_fg) = if light {
         (
             Rgb::hex(0x18794e),
@@ -554,22 +1161,64 @@ pub fn compile(seeds: Seeds, translucent_backdrop: bool) -> (ThemeColor, Palette
     c.magenta = magenta.to_hsla();
     c.red = danger.to_hsla();
 
-    c.overlay = if light {
-        Rgb::new(15, 18, 24).with_alpha(0.24)
+    // 亚克力与液态玻璃下加深模态遮罩，让底层任务表自然退后，凸显弹窗文字。
+    c.overlay = match backdrop {
+        Backdrop::Acrylic | Backdrop::LiquidGlass => {
+            if light {
+                Rgb::new(15, 23, 42).with_alpha(0.32)
+            } else {
+                Rgb::new(5, 7, 12).with_alpha(0.56)
+            }
+        }
+        _ => {
+            if light {
+                Rgb::new(15, 18, 24).with_alpha(0.24)
+            } else {
+                Rgb::new(0, 0, 0).with_alpha(0.36)
+            }
+        }
+    };
+
+    let shadow_ink = if light {
+        Rgb::new(30, 43, 82).to_hsla()
     } else {
-        Rgb::new(0, 0, 0).with_alpha(0.36)
+        Rgb::new(0, 0, 0).to_hsla()
     };
 
     let palette = Palette {
         seeds,
         light,
+        backdrop,
         hero_number: hero_number_rgb.to_hsla(),
         card_bg,
         card_border: card_border_rgb.to_hsla(),
         line_strong: line_strong_rgb.to_hsla(),
         ribbon_pending: Rgb::mix(s.overlay, bg, 0.14).to_hsla(),
         live_dot: success.to_hsla(),
+        input_bg,
+        input_hover_border: input_hover_rgb.to_hsla(),
+        surface_card: card_rgb.to_hsla(),
+        surface_elevated: popover_rgb.to_hsla(),
+        surface_control: control_rgb.to_hsla(),
+        surface_pill: pill_active_rgb.to_hsla(),
+        shadow_ink,
+        ambient_a: seeds.chart.with_alpha(if light { 0.16 } else { 0.18 }),
+        ambient_b: seeds.accent.with_alpha(if light { 0.12 } else { 0.14 }),
+        card_radius,
+        control_radius,
     };
+
+    // 将材质解析后的浮层与分段槽底色回写到 ThemeColor，使原生 Popover / TabBar / Notification 保持一致。
+    if backdrop.has_ambient_glow() {
+        let elevated = palette.surface(SurfaceTier::Elevated);
+        let control = palette.surface(SurfaceTier::Control);
+        let pill = palette.surface(SurfaceTier::ActivePill);
+        c.popover = elevated.solid_bg;
+        c.tab_bar = control.solid_bg;
+        c.tab_bar_segmented = control.solid_bg;
+        c.tab_active = pill.solid_bg;
+    }
+
     (c, palette)
 }
 
@@ -583,14 +1232,125 @@ pub fn effective_seeds(p: &Preferences, system_dark: bool) -> Seeds {
 }
 
 pub fn resolved_font_size(font_size: u8, scale: u8) -> Pixels {
-    // Base font size anchors GPUI's `rem` scale (`docs/08` §7.3 & Coding Guides).
+    // 基准字号决定 GPUI 的 `rem` 尺度（`docs/08` §7.3）。
     let scaled = (f32::from(font_size.clamp(11, 20)) * f32::from(scale.clamp(80, 150)) / 100.0)
         .round()
         .clamp(9.0, 30.0);
     px(scaled)
 }
 
-/// Synchronizes GPUI's global `Theme`, [`Palette`], `rem` zoom base, and Windows backdrop.
+/// 将 `Preferences::toast_placement` 映射为 `gpui-kit` 原生 [`Anchor`]。
+pub fn toast_anchor(placement: usize) -> Anchor {
+    match placement {
+        0 => Anchor::TopLeft,
+        1 => Anchor::TopCenter,
+        3 => Anchor::BottomLeft,
+        4 => Anchor::BottomCenter,
+        5 => Anchor::BottomRight,
+        _ => Anchor::TopRight,
+    }
+}
+
+// ─────────────────────────── Windows 字体栈优化 ───────────────────────────
+
+/// 单个无枚举 O(1) 字体安装探测（与 `gpui-component::theme::mono_font` 同原理，避免启动枚举全系统字体）。
+fn family_is_installed(cx: &App, family: &str) -> bool {
+    const MISSING: &str = "rainfall-nonexistent-font-probe";
+    let text_system = cx.text_system();
+    let candidate = text_system.resolve_font(&font(family));
+    let missing = text_system.resolve_font(&font(MISSING));
+    candidate != missing
+}
+
+fn first_installed_font(cx: &App, candidates: &[&str], fallback: &str) -> SharedString {
+    candidates
+        .iter()
+        .copied()
+        .find(|name| family_is_installed(cx, name))
+        .unwrap_or(fallback)
+        .to_owned()
+        .into()
+}
+
+#[derive(Clone)]
+struct FontStack {
+    ui_family: SharedString,
+    display_family: SharedString,
+    mono_family: SharedString,
+    fallbacks: Option<FontFallbacks>,
+}
+
+/// 进程级缓存最佳 Windows UI / Display / Mono 字体栈（`docs/08` §7.3）。
+///
+/// 在 Windows 11 上优先使用 `Segoe UI Variable Text`（拉丁与数字更锐利）配
+/// `Microsoft YaHei UI` / `Noto Sans SC` 中文回退，避免中文 Windows 默认将全部西文和数字
+/// 交给旧版 `Microsoft YaHei UI` 渲染而显得字距偏松；等宽字体优先 `Cascadia Mono`。
+fn resolved_font_stack(cx: &App) -> &'static FontStack {
+    static STACK: OnceLock<FontStack> = OnceLock::new();
+    STACK.get_or_init(|| {
+        if cfg!(target_os = "windows") {
+            let ui_family = first_installed_font(
+                cx,
+                &["Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI"],
+                ".SystemUIFont",
+            );
+            let display_family = first_installed_font(
+                cx,
+                &[
+                    "Segoe UI Variable Display",
+                    "Segoe UI Variable Text",
+                    "Segoe UI",
+                ],
+                ui_family.as_ref(),
+            );
+            let mono_family = first_installed_font(
+                cx,
+                &["Cascadia Mono", "JetBrains Mono", "Consolas"],
+                ".SystemUIFont",
+            );
+            let cjk_fallbacks: Vec<String> =
+                ["Microsoft YaHei UI", "Noto Sans SC", "Segoe UI Emoji"]
+                    .into_iter()
+                    .filter(|name| *name != ui_family.as_ref() && family_is_installed(cx, name))
+                    .map(str::to_owned)
+                    .collect();
+            let fallbacks =
+                (!cjk_fallbacks.is_empty()).then(|| FontFallbacks::from_fonts(cjk_fallbacks));
+            FontStack {
+                ui_family,
+                display_family,
+                mono_family,
+                fallbacks,
+            }
+        } else {
+            FontStack {
+                ui_family: ".SystemUIFont".into(),
+                display_family: ".SystemUIFont".into(),
+                mono_family: "Consolas".into(),
+                fallbacks: None,
+            }
+        }
+    })
+}
+
+/// 供根视图 `Shell` 使用的完整优化 UI 字体（含 CJK 回退链与全局 `tnum` 等宽数字）。
+pub fn ui_font(cx: &App) -> Font {
+    let stack = resolved_font_stack(cx);
+    Font {
+        family: stack.ui_family.clone(),
+        features: tabular(),
+        fallbacks: stack.fallbacks.clone(),
+        weight: FontWeight::NORMAL,
+        style: FontStyle::Normal,
+    }
+}
+
+/// 供英雄大数字（总速率、队列体积、统计 KPI）使用的展示字体家族。
+pub fn display_font_family(cx: &App) -> SharedString {
+    resolved_font_stack(cx).display_family.clone()
+}
+
+/// 同步 GPUI 全局 `Theme`、[`Palette`]、字体栈、材质表面、通知方位与 Windows 窗口背景。
 pub fn sync(p: &Preferences, window: &mut Window, cx: &mut App) {
     let system_dark = matches!(
         window.appearance(),
@@ -603,26 +1363,43 @@ pub fn sync(p: &Preferences, window: &mut Window, cx: &mut App) {
     } else {
         ThemeMode::Dark
     };
-    let backdrop = match p.backdrop {
-        1 => WindowBackgroundAppearance::MicaBackdrop,
-        2 => WindowBackgroundAppearance::MicaAltBackdrop,
-        _ => WindowBackgroundAppearance::Opaque,
+    let effective_backdrop = if cfg!(target_os = "windows") {
+        Backdrop::from_preference(p.backdrop)
+    } else {
+        Backdrop::Opaque
     };
-    let translucent = cfg!(target_os = "windows") && p.backdrop != 0;
-    let (colors, palette) = compile(seeds, translucent);
+    let (colors, palette) = compile_for_backdrop(seeds, effective_backdrop);
     let base_font = resolved_font_size(p.font_size, p.scale);
+    let fonts = resolved_font_stack(cx);
+    let elevated = palette.surface(SurfaceTier::Elevated);
+    let control = palette.surface(SurfaceTier::Control);
+    let pill = palette.surface(SurfaceTier::ActivePill);
+    let placement = toast_anchor(p.toast_placement);
 
     Theme::change(mode, Some(window), cx);
     cx.set_global(palette);
     Theme::update(cx, |theme| {
         theme.mode = mode;
         theme.colors = colors;
+        theme.font_family = fonts.ui_family.clone();
+        theme.mono_font_family = fonts.mono_family.clone();
         theme.font_size = base_font;
-        // Concentric radii tiers (`docs/08` §7.1: `md` = 6px, `xl` = 14px).
-        theme.radius = px(6.);
-        theme.radius_lg = px(14.);
+        theme.mono_font_size = (base_font - px(1.)).max(px(10.));
+        // 关闭外扩 3px 粗焦点环，改为克制的 1px 主题色聚焦描边，避免输入框与顶栏搜索框外框突兀或裁切。
+        theme.focus_ring = false;
+        // 同心圆角层级随材质微调（纯色/云母 6/14px，亚克力 8/16px，液态玻璃 9/18px）。
+        theme.radius = palette.control_radius;
+        theme.radius_lg = palette.card_radius;
+        theme.notification.placement = placement;
+
+        if effective_backdrop.has_ambient_glow() {
+            // 将高密度磨砂渐变同步写入 ThemeTokens，使原生 Popover / 分段胶囊自动获得玻璃光泽。
+            theme.tokens.popover = ThemeToken::new(elevated.solid_bg, elevated.bg);
+            theme.tokens.tab_bar_segmented = ThemeToken::new(control.solid_bg, control.bg);
+            theme.tokens.tab_active = ThemeToken::new(pill.solid_bg, pill.bg);
+        }
     });
-    window.set_background_appearance(backdrop);
+    window.set_background_appearance(effective_backdrop.window_appearance());
 }
 
 #[cfg(test)]
@@ -648,6 +1425,8 @@ mod tests {
         assert_eq!(hex_of(classic.primary), "#b7ead4");
         assert_eq!(hex_of(classic.primary_foreground), "#303438");
         assert_eq!(hex_of(classic.chart_1), "#73bdf5");
+        // 输入框柔边应比常规 13.8% 边框更克制。
+        assert_ne!(classic.input, classic.border);
 
         let (dark, p_dark) = compile(Preset::Dark.seeds(), false);
         assert!(!p_dark.light);
@@ -676,6 +1455,32 @@ mod tests {
         let (colors, _) = compile(custom, false);
         assert_eq!(hex_of(colors.primary), "#ff5555");
         assert_eq!(hex_of(colors.success), "#b7ead4");
+    }
+
+    #[test]
+    fn acrylic_and_liquid_glass_keep_floating_overlays_high_opacity_with_specular_rim() {
+        for preset in [Preset::Classic, Preset::Dark, Preset::Light] {
+            for backdrop in [Backdrop::Acrylic, Backdrop::LiquidGlass] {
+                let (colors, palette) = compile_for_backdrop(preset.seeds(), backdrop);
+                assert_eq!(palette.backdrop, backdrop);
+                assert!(backdrop.has_ambient_glow());
+                let card = palette.surface(SurfaceTier::Card);
+                let elevated = palette.surface(SurfaceTier::Elevated);
+                let overlay = palette.surface(SurfaceTier::Overlay);
+
+                assert!(card.top_specular.is_some());
+                assert!(!card.shadows.is_empty());
+                assert!(
+                    elevated.solid_bg.a >= 0.94,
+                    "非模态浮层必须保持 >=94% 磨砂浓度防止背景文字透穿"
+                );
+                assert!(
+                    overlay.solid_bg.a >= 0.95,
+                    "模态弹窗必须保持 >=95% 磨砂浓度防止背景文字透穿"
+                );
+                assert!(colors.overlay.a >= 0.30);
+            }
+        }
     }
 
     #[test]
