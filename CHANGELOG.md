@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+## [0.6.60] - 2026-12-18
+
+- feat(app): 持久化网络分流与镜像策略并向界面暴露路线接口
+
+变更文件：新增 0、修改 6、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/lib.rs`
+- 修改 `crates/app/src/settings.rs`
+
 ## [0.6.59] - 2026-12-18
 
 - feat(engine): 接入双出口连接池、0 字节镜像失败回退与调度器分流命令

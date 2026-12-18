@@ -6,8 +6,15 @@ mod releases;
 mod settings;
 use TaskState::*;
 use directories::{BaseDirs, UserDirs};
-use rainfall_engine::scheduler::{self, Event, Handle, Spec, TaskRecord, TaskStore};
-pub use rainfall_engine::scheduler::{Fault, LocalFile, Segment, TaskState};
+use rainfall_engine::scheduler::{self, Event, Handle, Priority, Spec, TaskRecord, TaskStore};
+pub use rainfall_engine::scheduler::{
+    Fault, LocalFile, RouteOverride, RouteTrace, RouteTransport, Segment, TaskState,
+};
+pub use rainfall_engine::transfer::routing::{
+    BUILTIN_DIRECT_MIRRORS, BUILTIN_PROXY_GITHUB, BUILTIN_PROXY_HUGGINGFACE, MirrorKind,
+    MirrorRule, NetworkPolicy, ProxyMode, SplitMode, format_rule_list, parse_rule_list,
+    validate_proxy_url,
+};
 pub use releases::{REPOSITORY, Release};
 pub use settings::{Preferences, RATES, REFRESH_INTERVALS};
 use std::{
@@ -53,17 +60,47 @@ impl Controller {
         name: &str,
         immediate: bool,
     ) -> Result<(), Fault> {
+        self.create_with_route(url, directory, name, immediate, RouteOverride::Auto)
+    }
+    pub fn create_with_route(
+        &self,
+        url: &str,
+        directory: &str,
+        name: &str,
+        immediate: bool,
+        route_override: RouteOverride,
+    ) -> Result<(), Fault> {
         let directory = if directory.trim().is_empty() {
             self.downloads()
         } else {
             directory.trim().to_owned()
         };
-        self.handle.create(Spec {
-            url: url.trim().to_owned(),
-            name: name.trim().to_owned(),
-            directory,
-            immediate,
-        })
+        self.handle.create_with_route(
+            Spec {
+                url: url.trim().to_owned(),
+                name: name.trim().to_owned(),
+                directory,
+                immediate,
+            },
+            Priority::Normal,
+            route_override,
+        )
+    }
+    /// 校验、热更新引擎双连接池并持久化分流与镜像策略。
+    pub fn set_network_policy(&self, policy: NetworkPolicy) -> Result<(), Fault> {
+        if policy.validate().is_err() {
+            return Err(Fault::Invalid);
+        }
+        self.handle.set_network_policy(policy.clone())?;
+        self.configure(|p| p.network = policy);
+        Ok(())
+    }
+    pub fn set_route_override(&self, id: i64, route_override: RouteOverride) -> Result<(), Fault> {
+        self.handle.set_route_override(id, route_override)
+    }
+    /// 按当前持久化的分流与镜像规则实时预判 URL 的下载路线，供新建弹窗与测试器展示。
+    pub fn preview_route(&self, url: &str, route_override: RouteOverride) -> Option<RouteTrace> {
+        self.preferences().network.preview(url, route_override)
     }
     pub fn delete_file(&self, row: &Row) -> Result<(), Fault> {
         if !row.can_delete_file() {
@@ -136,12 +173,13 @@ pub fn start_with_directories<S: TaskStore>(
     std::thread::spawn(move || {
         if let Ok(runtime) = tokio::runtime::Runtime::new() {
             runtime.spawn(worker);
-            runtime.block_on(inbox.run_configured(
+            runtime.block_on(inbox.run_configured_with_network(
                 factory(),
                 p.connections,
                 p.parallel,
                 p.retries,
                 p.rate,
+                p.network,
             ));
             drop(runtime);
             let _ = done.send(());
@@ -269,6 +307,12 @@ impl Row {
     }
     pub fn created_at(&self) -> i64 {
         self.record.created_at
+    }
+    pub fn route(&self) -> Option<&RouteTrace> {
+        self.record.route.as_ref()
+    }
+    pub fn route_override(&self) -> RouteOverride {
+        self.record.route_override
     }
 }
 

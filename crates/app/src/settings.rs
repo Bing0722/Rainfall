@@ -1,3 +1,4 @@
+use rainfall_engine::transfer::routing::NetworkPolicy;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -32,6 +33,8 @@ pub struct Preferences {
     pub keep: bool,
     pub automatic: bool,
     pub directory: Option<String>,
+    /// 代理模式、域名分流与镜像重写策略（ADR-031；严禁内嵌代理密码）。
+    pub network: NetworkPolicy,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -53,6 +56,7 @@ impl Default for Preferences {
             keep: true,
             automatic: true,
             directory: None,
+            network: NetworkPolicy::default(),
         }
     }
 }
@@ -83,6 +87,7 @@ impl Preferences {
             || !(1..=6).contains(&p.connections)
             || p.retries > 5
             || !RATES.contains(&p.rate)
+            || p.network.validate().is_err()
         {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -178,12 +183,17 @@ mod tests {
         p.refresh_ms = 500;
         p.rate = RATES[3];
         p.keep = false;
+        p.network.proxy_mode = rainfall_engine::transfer::routing::ProxyMode::Manual;
+        p.network.proxy_url = "socks5://127.0.0.1:7897".into();
+        p.network.direct_rules = vec!["mirrors.example.edu.cn".into()];
+        p.network.mirrors[0].enabled = true;
         p.save(&path).unwrap();
         assert_eq!(Preferences::load(&path).unwrap(), p);
         fs::write(&path, r#"{"version":1,"theme":2}"#).unwrap();
         let partial = Preferences::load(&path).unwrap();
         assert_eq!(partial.font_size, 13);
         assert_eq!(partial.toast_placement, 2);
+        assert_eq!(partial.network, NetworkPolicy::default());
         for invalid in [
             r#"{"version":1,"directory":"relative"}"#,
             "{",
@@ -195,6 +205,7 @@ mod tests {
             r#"{"version":1,"font_size":9}"#,
             r#"{"version":1,"scale":200}"#,
             r#"{"version":1,"refresh_ms":333}"#,
+            r#"{"version":1,"network":{"proxy_mode":"Manual","proxy_url":"http://u:p@127.0.0.1:7897"}}"#,
         ] {
             fs::write(&path, invalid).unwrap();
             let (s, worker) = Settings::open(Some(dir.clone()));
