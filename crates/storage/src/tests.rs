@@ -29,6 +29,16 @@ fn atomic_roundtrip_stale_rejection_and_dirty_exit() {
     t.generation = 2;
     t.retries = 3;
     t.priority = rainfall_domain::Priority::High;
+    t.route_override = RouteOverride::Proxy;
+    t.route = Some(RouteTrace {
+        transport: rainfall_domain::RouteTransport::ManualProxy,
+        mirror_name: Some("HuggingFace 镜像".into()),
+        source_url: Some("https://hf-mirror.com/model.bin".into()),
+        effective_host: Some("hf-mirror.com".into()),
+        proxy_endpoint: Some("127.0.0.1:7897".into()),
+        reason: "任务强制代理".into(),
+        mirror_fallback: false,
+    });
     t.segments.acknowledge(0, 3).unwrap();
     db.save(&[t.clone()]).unwrap();
     let mut next = t.clone();
@@ -50,7 +60,7 @@ fn atomic_roundtrip_stale_rejection_and_dirty_exit() {
 }
 #[test]
 fn refuses_downgrade_and_rolls_back_migration() {
-    for v in [0, 2] {
+    for v in [0, 3] {
         let path = path("schema");
         let db = Connection::open(&path).unwrap();
         db.execute_batch(&format!(
@@ -79,6 +89,54 @@ fn refuses_downgrade_and_rolls_back_migration() {
 }
 
 #[test]
+fn upgrades_v1_database_with_backup_and_preserves_tasks() {
+    let path = path("v1-upgrade");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE tasks (
+            id INTEGER PRIMARY KEY,
+            generation INTEGER NOT NULL,
+            sequence INTEGER NOT NULL,
+            state TEXT NOT NULL,
+            priority INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+            url TEXT NOT NULL, final_url TEXT, directory TEXT NOT NULL, name TEXT NOT NULL,
+            path TEXT, identity TEXT, validator TEXT,
+            total INTEGER, error TEXT,
+            retries INTEGER NOT NULL DEFAULT 0, digest TEXT
+        );
+        CREATE TABLE segments (
+            task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+            segment_id INTEGER NOT NULL,
+            start INTEGER NOT NULL, end INTEGER, committed INTEGER NOT NULL,
+            failures INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(task_id, segment_id)
+        );
+        CREATE TABLE runtime(id INTEGER PRIMARY KEY CHECK(id=1), dirty INTEGER NOT NULL, clean_exit INTEGER);
+        INSERT INTO runtime VALUES(1, 0, NULL);
+        INSERT INTO tasks(id, generation, sequence, state, priority, created_at, updated_at, url, directory, name, total, retries)
+            VALUES(1, 1, 2, 'Paused', 0, 10, 20, 'https://example.org/a.bin', 'D:/', 'a.bin', 100, 0);
+        INSERT INTO segments(task_id, segment_id, start, end, committed) VALUES(1, 0, 0, 100, 40);
+        PRAGMA user_version=1;",
+    )
+    .unwrap();
+    drop(db);
+
+    let store = TaskRepository::open(&path).unwrap();
+    let backup = path.with_extension("db.v1.bak");
+    assert!(backup.exists(), "升级 v1 前必须先生成一致备份快照");
+    let tasks = store.load().unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].url, "https://example.org/a.bin");
+    assert_eq!(tasks[0].segments.downloaded(), 40);
+    assert_eq!(tasks[0].route_override, RouteOverride::Auto);
+    assert_eq!(tasks[0].route, None);
+    drop(store);
+    std::fs::remove_file(backup).unwrap();
+    cleanup(&path);
+}
+
+#[test]
 fn isolates_known_foreign_schema_and_keeps_using_new_store() {
     let original = path("foreign");
     let directory = original.parent().unwrap();
@@ -102,7 +160,7 @@ fn isolates_known_foreign_schema_and_keeps_using_new_store() {
 
 #[test]
 fn unknown_or_newer_database_is_not_bypassed() {
-    for version in [1, 2] {
+    for version in [1, 3] {
         let original = path("unknown");
         let directory = original.parent().unwrap();
         Connection::open(&original)
@@ -112,7 +170,7 @@ fn unknown_or_newer_database_is_not_bypassed() {
             ))
             .unwrap();
         let result = TaskRepository::open_directory(directory);
-        if version == 2 {
+        if version == 3 {
             assert!(matches!(result, Err(StorageError::Newer)))
         } else {
             assert!(matches!(result, Err(StorageError::Invalid)))

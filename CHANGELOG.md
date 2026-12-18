@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [0.6.57] - 2026-12-18
+
+- feat(domain): 新增下载路线领域模型并支持 SQLite v1 到 v2 事务迁移
+
+变更文件：新增 1、修改 11、删除 0
+
+- 新增 `crates/domain/src/route.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/domain/Cargo.toml`
+- 修改 `crates/domain/src/lib.rs`
+- 修改 `crates/domain/src/record.rs`
+- 修改 `crates/storage/Cargo.toml`
+- 修改 `crates/storage/src/lib.rs`
+- 修改 `crates/storage/src/schema.sql`
+- 修改 `crates/storage/src/tests.rs`
+
 ## [0.6.56] - 2026-12-18
 
 - docs(adr): 新增 ADR-031 并同步下载分流、镜像重写与路线可视化规格

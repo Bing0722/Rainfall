@@ -9,4 +9,5 @@ workspace = true
 
 [dependencies]
 rainfall_core.workspace = true
+serde.workspace = true
 thiserror.workspace = true

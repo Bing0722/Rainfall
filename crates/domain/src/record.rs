@@ -1,4 +1,4 @@
-use crate::{SegmentMap, TaskState};
+use crate::{RouteOverride, RouteTrace, SegmentMap, TaskState};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(i8)]
@@ -41,6 +41,10 @@ pub struct TaskRecord {
     pub validator: Option<String>,
     pub segments: SegmentMap,
     pub error: Option<String>,
+    /// 单任务级路线覆盖策略（默认遵循全局分流与镜像规则）。
+    pub route_override: RouteOverride,
+    /// 最近一次探测/传输确认的实际路线追踪（含镜像入口 URL，用于续传锁源与界面展示）。
+    pub route: Option<RouteTrace>,
 }
 
 impl TaskRecord {
@@ -64,7 +68,17 @@ impl TaskRecord {
             validator: None,
             segments: SegmentMap::unknown(),
             error: None,
+            route_override: RouteOverride::Auto,
+            route: None,
         }
+    }
+
+    /// 返回当前任务已锁定的请求入口地址：若走镜像且已建立追踪则沿用该镜像地址，否则返回原始地址。
+    pub fn active_source_url(&self) -> &str {
+        self.route
+            .as_ref()
+            .and_then(|r| r.source_url.as_deref())
+            .unwrap_or(&self.url)
     }
 }
 

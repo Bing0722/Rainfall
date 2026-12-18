@@ -8,7 +8,9 @@ CREATE TABLE tasks (
     url TEXT NOT NULL, final_url TEXT, directory TEXT NOT NULL, name TEXT NOT NULL,
     path TEXT, identity TEXT, validator TEXT,
     total INTEGER CHECK(total >= 0), error TEXT,
-    retries INTEGER NOT NULL DEFAULT 0, digest TEXT
+    retries INTEGER NOT NULL DEFAULT 0, digest TEXT,
+    route_override INTEGER NOT NULL DEFAULT 0,
+    route_info TEXT
 );
 CREATE INDEX queue ON tasks(state,priority,created_at);
 CREATE TABLE segments (
@@ -22,4 +24,4 @@ CREATE TABLE segments (
 );
 CREATE TABLE runtime(id INTEGER PRIMARY KEY CHECK(id=1),dirty INTEGER NOT NULL,clean_exit INTEGER);
 INSERT INTO runtime VALUES(1,0,NULL);
-PRAGMA user_version=1;
+PRAGMA user_version=2;

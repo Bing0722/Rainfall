@@ -5566,7 +5566,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rainfall"
-version = "0.6.56"
+version = "0.6.57"
 dependencies = [
  "rainfall_app",
  "rainfall_engine",
@@ -5579,7 +5579,7 @@ dependencies = [
 
 [[package]]
 name = "rainfall_app"
-version = "0.6.56"
+version = "0.6.57"
 dependencies = [
  "directories",
  "rainfall_engine",
@@ -5594,22 +5594,23 @@ dependencies = [
 
 [[package]]
 name = "rainfall_core"
-version = "0.6.56"
+version = "0.6.57"
 dependencies = [
  "percent-encoding",
 ]
 
 [[package]]
 name = "rainfall_domain"
-version = "0.6.56"
+version = "0.6.57"
 dependencies = [
  "rainfall_core",
+ "serde",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "rainfall_engine"
-version = "0.6.56"
+version = "0.6.57"
 dependencies = [
  "fs2",
  "httpdate",
@@ -5624,16 +5625,17 @@ dependencies = [
 
 [[package]]
 name = "rainfall_storage"
-version = "0.6.56"
+version = "0.6.57"
 dependencies = [
  "rainfall_domain",
  "rusqlite",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "rainfall_ui"
-version = "0.6.56"
+version = "0.6.57"
 dependencies = [
  "gpui-kit",
  "rainfall_app",

@@ -1,8 +1,11 @@
 //! The scheduler thread owns the only connection for its lifetime.
-use rainfall_domain::{Segment, SegmentMap, TaskRecord, TaskState};
+use rainfall_domain::{RouteOverride, RouteTrace, Segment, SegmentMap, TaskRecord, TaskState};
 use rusqlite::{Connection, params};
 use std::{fs::File, path::Path};
 use thiserror::Error;
+
+/// 当前支持的最新任务库 schema 版本（ADR-031 起升级至 v2，新增路线覆盖与路线追踪列）。
+const SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -58,15 +61,15 @@ impl TaskRepository {
             let db =
                 Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-            if version > 1 {
+            if version > SCHEMA_VERSION {
                 return Err(StorageError::Newer);
             }
-            if version == 1 {
+            if version >= 1 {
                 let mut query = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
                 let names = query
                     .query_map([], |r| r.get::<_, String>(0))?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
-                if names == ["segment", "task", "task_event"] {
+                if version == 1 && names == ["segment", "task", "task_event"] {
                     std::fs::create_dir_all(directory.join("rust"))?;
                     return Self::open(&isolated);
                 }
@@ -87,24 +90,18 @@ impl TaskRepository {
         lock.try_lock().map_err(|_| StorageError::Busy)?;
         let mut db = Connection::open(path)?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 1 {
+        if version > SCHEMA_VERSION {
             return Err(StorageError::Newer);
         }
         if version == 0 {
             if path.metadata()?.len() > 0 {
-                let mut backup = path.with_extension("db.v0.bak");
-                let mut index = 0;
-                while backup.try_exists()? {
-                    index += 1;
-                    backup = path.with_extension(format!("db.v0.{index}.bak"));
-                }
-                db.execute(
-                    "VACUUM INTO ?1",
-                    [backup.to_str().ok_or(StorageError::Invalid)?],
-                )
-                .map_err(StorageError::Migration)?;
+                Self::backup_snapshot(&db, path, 0)?;
             }
             Self::initialize(&mut db).map_err(StorageError::Migration)?;
+        } else if version == 1 {
+            // 按 AGENTS.md §4.4 规则 20：升级前先备份一致快照，再在同一事务内完成列追加与版本号递进。
+            Self::backup_snapshot(&db, path, 1)?;
+            Self::migrate_v1_to_v2(&mut db).map_err(StorageError::Migration)?;
         }
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;")?;
         let was_dirty = db.query_row("SELECT dirty FROM runtime WHERE id=1", [], |r| r.get(0))?;
@@ -116,9 +113,34 @@ impl TaskRepository {
         })
     }
 
+    fn backup_snapshot(db: &Connection, path: &Path, from_version: i64) -> Result<()> {
+        let mut backup = path.with_extension(format!("db.v{from_version}.bak"));
+        let mut index = 0;
+        while backup.try_exists()? {
+            index += 1;
+            backup = path.with_extension(format!("db.v{from_version}.{index}.bak"));
+        }
+        db.execute(
+            "VACUUM INTO ?1",
+            [backup.to_str().ok_or(StorageError::Invalid)?],
+        )
+        .map_err(StorageError::Migration)?;
+        Ok(())
+    }
+
     fn initialize(db: &mut Connection) -> rusqlite::Result<()> {
         let tx = db.transaction()?;
         tx.execute_batch(include_str!("schema.sql"))?;
+        tx.commit()
+    }
+
+    fn migrate_v1_to_v2(db: &mut Connection) -> rusqlite::Result<()> {
+        let tx = db.transaction()?;
+        tx.execute_batch(
+            "ALTER TABLE tasks ADD COLUMN route_override INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE tasks ADD COLUMN route_info TEXT;
+             PRAGMA user_version=2;",
+        )?;
         tx.commit()
     }
 
@@ -146,11 +168,17 @@ impl TaskRepository {
     pub fn save(&mut self, tasks: &[TaskRecord]) -> Result<()> {
         let tx = self.db.transaction()?;
         for t in tasks {
-            let changed=tx.execute("INSERT INTO tasks(id,generation,sequence,state,created_at,updated_at,url,final_url,directory,name,path,identity,validator,total,error,priority,retries)
-                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
-                ON CONFLICT(id) DO UPDATE SET generation=?2,sequence=?3,state=?4,updated_at=?6,final_url=?8,name=?10,path=?11,identity=?12,validator=?13,total=?14,error=?15,priority=?16,retries=?17
+            let route_info = t
+                .route
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|_| StorageError::Invalid)?;
+            let changed=tx.execute("INSERT INTO tasks(id,generation,sequence,state,created_at,updated_at,url,final_url,directory,name,path,identity,validator,total,error,priority,retries,route_override,route_info)
+                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
+                ON CONFLICT(id) DO UPDATE SET generation=?2,sequence=?3,state=?4,updated_at=?6,final_url=?8,name=?10,path=?11,identity=?12,validator=?13,total=?14,error=?15,priority=?16,retries=?17,route_override=?18,route_info=?19
                 WHERE (tasks.generation,tasks.sequence)<(?2,?3)",
-                params![t.id,t.generation,t.sequence,format!("{:?}",t.state),t.created_at,t.updated_at,t.url,t.final_url,t.directory,t.name,t.path,t.identity,t.validator,t.segments.total(),t.error,t.priority as i8,t.retries])?;
+                params![t.id,t.generation,t.sequence,format!("{:?}",t.state),t.created_at,t.updated_at,t.url,t.final_url,t.directory,t.name,t.path,t.identity,t.validator,t.segments.total(),t.error,t.priority as i8,t.retries,i64::from(t.route_override.as_u8()),route_info])?;
             if changed != 1 {
                 return Err(StorageError::Stale);
             }
@@ -190,6 +218,16 @@ impl TaskRepository {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             let map = SegmentMap::restore(row.get("total")?, ranges)
                 .map_err(|_| StorageError::Invalid)?;
+            let route_override = row
+                .get::<_, i64>("route_override")?
+                .try_into()
+                .ok()
+                .and_then(RouteOverride::from_u8)
+                .ok_or(StorageError::Invalid)?;
+            let route: Option<RouteTrace> = row
+                .get::<_, Option<String>>("route_info")?
+                .map(|raw| serde_json::from_str(&raw).map_err(|_| StorageError::Invalid))
+                .transpose()?;
             tasks.push(TaskRecord {
                 id,
                 state,
@@ -214,6 +252,8 @@ impl TaskRepository {
                 identity: row.get("identity")?,
                 validator: row.get("validator")?,
                 error: row.get("error")?,
+                route_override,
+                route,
             });
         }
         Ok(tasks)
