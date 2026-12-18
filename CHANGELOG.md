@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [0.6.52] - 2026-12-18
+
+- feat(ui): 移植材质解耦组件库与高可读磨砂 Toast 通知模块
+
+变更文件：新增 2、修改 5、删除 0
+
+- 新增 `crates/ui/src/kit.rs`
+- 新增 `crates/ui/src/toast.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/lib.rs`
+
 ## [0.6.51] - 2026-12-18
 
 - feat(ui): 支持亚克力与液态玻璃材质、柔化输入框边框并优化 Windows 字体栈
