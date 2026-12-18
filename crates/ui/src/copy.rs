@@ -57,6 +57,72 @@ pub const ROUTE_OVERRIDE_SHORT: [&str; 3] = ["自动", "直连", "代理"];
 pub const ROUTE_OVERRIDE_MENU: [&str; 3] = ["路线：自动分流", "路线：强制直连", "路线：强制代理"];
 pub const ROUTE_PREVIEW_EMPTY: &str = "输入有效链接后自动预判下载路线";
 pub const ROUTE_RESUME_NOTE: &str = "将在下次启动或继续下载时生效";
+pub const NETWORK_SETTINGS: &str = "网络与镜像";
+pub const NET_PROXY_CARD_TITLE: &str = "代理与分流策略";
+pub const NET_PROXY_CARD_HINT: &str = "本机回环与局域网私网始终直连；代理凭据不写入配置文件。";
+pub const NET_PROXY_MODE: &str = "代理出口";
+pub const NET_PROXY_MODES: [&str; 3] = ["跟随系统", "全局直连", "手动代理"];
+pub const NET_PROXY_URL: &str = "手动代理地址";
+pub const NET_PROXY_URL_PLACEHOLDER: &str = "http://127.0.0.1:7897 或 socks5://127.0.0.1:7897";
+pub const NET_PROXY_URL_HINT: &str =
+    "支持 http / https / socks5 / socks5h 协议，禁止在地址中内嵌用户名或密码。";
+pub const NET_APPLY: &str = "应用";
+pub const NET_SAVE_RULES: &str = "保存规则";
+pub const NET_SPLIT_MODE: &str = "默认分流方向";
+pub const NET_SPLIT_MODES: [&str; 2] = ["默认直连（推荐）", "默认代理"];
+pub const NET_SPLIT_HINT: &str = "默认直连：高校与国内镜像正常直连，仅命中代理规则的海外源走代理；默认代理：仅直连白名单绕过代理。";
+pub const NET_BUILTIN_DIRECT_TITLE: &str = "国内高校与软件镜像直连";
+pub const NET_BUILTIN_DIRECT_DESC: &str =
+    "匹配 *.edu.cn、aliyun / tencent / huawei / 163 / sohu 与 hf-mirror.com";
+pub const NET_BUILTIN_HF_TITLE: &str = "HuggingFace 域名组走代理";
+pub const NET_BUILTIN_HF_DESC: &str = "匹配 huggingface.co、*.hf.co（含 302 跳转后的 CDN）";
+pub const NET_BUILTIN_GH_TITLE: &str = "GitHub 域名组走代理";
+pub const NET_BUILTIN_GH_DESC: &str =
+    "匹配 github.com、*.githubusercontent.com、*.githubassets.com";
+pub const NET_CUSTOM_DIRECT: &str = "自定义直连域名";
+pub const NET_CUSTOM_DIRECT_PLACEHOLDER: &str = "逗号或空格分隔，如：*.edu.cn, mirrors.example.com";
+pub const NET_CUSTOM_PROXY: &str = "自定义代理域名";
+pub const NET_CUSTOM_PROXY_PLACEHOLDER: &str = "逗号或空格分隔，如：example.org, *.cdn.example.net";
+pub const NET_MIRROR_CARD_TITLE: &str = "镜像站加速与 0 字节回退";
+pub const NET_MIRROR_CARD_HINT: &str =
+    "默认关闭，按需显式开启；镜像仅在 0 字节探测期自动回退原站，已落盘断点严格锁源。";
+pub const NET_MIRROR_HF_NAME: &str = "HuggingFace 镜像";
+pub const NET_MIRROR_HF_DESC: &str =
+    "替换主机名（huggingface.co → 镜像主机），命中直连规则可免代理加速";
+pub const NET_MIRROR_GH_NAME: &str = "GitHub 加速镜像";
+pub const NET_MIRROR_GH_DESC: &str =
+    "前缀拼接（github.com / raw.githubusercontent.com），请填写自建或可信地址";
+pub const NET_MIRROR_GH_PLACEHOLDER: &str = "例如：https://mirror.example.com/";
+pub const NET_TESTER_CARD_TITLE: &str = "实时下载路线测试器";
+pub const NET_TESTER_CARD_HINT: &str =
+    "不发起真实网络请求，按当前配置即时预判路线；悬停角标可查看完整规则与主机落点。";
+pub const NET_TESTER_PLACEHOLDER: &str = "粘贴任意 HTTP / HTTPS 下载链接测试命中结果…";
+pub const NET_TESTER_EXAMPLES: [(&str, &str); 3] = [
+    (
+        "清华镜像",
+        "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-releases/24.04/ubuntu.iso",
+    ),
+    (
+        "HuggingFace",
+        "https://huggingface.co/Qwen/Qwen2.5-7B/resolve/main/model.safetensors",
+    ),
+    (
+        "GitHub Release",
+        "https://github.com/rust-lang/rust/releases/download/1.86.0/rust.tar.gz",
+    ),
+];
+pub const TOAST_NETWORK_SAVED_TITLE: &str = "网络与镜像策略已更新";
+pub const TOAST_NETWORK_SAVED_BODY: &str = "新配置已立即同步至下载引擎并自动保存。";
+pub const NET_ERR_PROXY_REQUIRED: &str =
+    "手动代理模式需要填写有效的代理地址，例如 http://127.0.0.1:7897。";
+pub const NET_ERR_PROXY_SCHEME: &str =
+    "代理地址格式无效，仅支持 http / https / socks5 / socks5h 且须包含主机名。";
+pub const NET_ERR_PROXY_CREDS: &str = "出于安全考虑，禁止在设置中保存包含用户名或密码的代理地址。";
+pub const NET_ERR_MIRROR_TARGET_REQUIRED: &str =
+    "开启该镜像前，请先填写有效的镜像主机名或前缀地址。";
+pub const NET_ERR_MIRROR_URL: &str =
+    "镜像地址格式无效，请使用不含用户名密码的 http:// 或 https:// 地址。";
+pub const NET_ERR_GENERIC: &str = "网络与镜像配置无效，请检查输入格式后重试。";
 pub fn cleared_count(n: usize) -> String {
     format!("已移除 {n} 条已完成记录，本地文件保留在磁盘上。")
 }

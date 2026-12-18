@@ -634,7 +634,7 @@ impl Shell {
                         .separator()
                         .item(PopupMenuItem::new(t::SHORTCUTS).on_click(move |_, w, cx| {
                             let _ = s4.update(cx, |this, cx| {
-                                this.pages.set_section(2);
+                                this.pages.set_section(pages::SECTION_SHORTCUTS);
                                 this.navigate(2, w, cx);
                             });
                         }))

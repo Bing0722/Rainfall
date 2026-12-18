@@ -252,6 +252,7 @@ struct Shell {
     table: Entity<TableState<downloads::Downloads>>,
     draft: draft::Draft,
     customizer: pages::Customizer,
+    network: pages::NetworkEditor,
     pages: pages::Pages,
     controller: Controller,
     fault: Option<Fault>,
@@ -325,12 +326,14 @@ impl Shell {
         })
         .detach();
         let customizer = pages::Customizer::new(window, cx);
+        let network = pages::NetworkEditor::new(&prefs.network, window, cx);
         Self {
             focus,
             search,
             table,
             draft: draft::Draft::new(window, cx, controller.clone()),
             customizer,
+            network,
             controller,
             fault: None,
             ready: false,

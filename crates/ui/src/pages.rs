@@ -5,7 +5,17 @@ use component::{
     kbd::Kbd,
     popover::Popover,
     scroll::ScrollableElement as _,
+    switch::Switch,
 };
+use rainfall_app::{
+    MirrorKind, MirrorRule, NetworkPolicy, ProxyMode, SplitMode, format_rule_list, parse_rule_list,
+};
+
+pub(super) const SECTION_APPEARANCE: usize = 0;
+pub(super) const SECTION_DOWNLOADS: usize = 1;
+pub(super) const SECTION_NETWORK: usize = 2;
+pub(super) const SECTION_SHORTCUTS: usize = 3;
+pub(super) const SECTION_UPDATES: usize = 4;
 
 #[derive(Default)]
 pub(super) struct Pages {
@@ -128,6 +138,179 @@ impl Customizer {
     }
 }
 
+/// 网络与镜像设置页的输入状态与实时路线测试草稿（ADR-031）。
+pub(super) struct NetworkEditor {
+    proxy_mode_draft: ProxyMode,
+    proxy_input: Entity<InputState>,
+    direct_rules_input: Entity<InputState>,
+    proxy_rules_input: Entity<InputState>,
+    hf_mirror_input: Entity<InputState>,
+    gh_mirror_input: Entity<InputState>,
+    probe_url_input: Entity<InputState>,
+    error: Option<&'static str>,
+}
+
+fn mirror_target(policy: &NetworkPolicy, kind: MirrorKind) -> String {
+    policy
+        .mirrors
+        .iter()
+        .find(|m| m.kind == kind)
+        .map(|m| m.target.clone())
+        .unwrap_or_default()
+}
+
+fn mirror_enabled(policy: &NetworkPolicy, kind: MirrorKind) -> bool {
+    policy
+        .mirrors
+        .iter()
+        .find(|m| m.kind == kind)
+        .is_some_and(|m| m.enabled)
+}
+
+fn ensure_mirror_mut(policy: &mut NetworkPolicy, kind: MirrorKind) -> &mut MirrorRule {
+    if let Some(ix) = policy.mirrors.iter().position(|m| m.kind == kind) {
+        return &mut policy.mirrors[ix];
+    }
+    let rule = match kind {
+        MirrorKind::ReplaceHost => MirrorRule {
+            name: t::NET_MIRROR_HF_NAME.into(),
+            enabled: false,
+            match_hosts: vec!["huggingface.co".into()],
+            path_prefixes: Vec::new(),
+            kind: MirrorKind::ReplaceHost,
+            target: "hf-mirror.com".into(),
+        },
+        MirrorKind::PrefixUrl => MirrorRule {
+            name: t::NET_MIRROR_GH_NAME.into(),
+            enabled: false,
+            match_hosts: vec!["github.com".into(), "raw.githubusercontent.com".into()],
+            path_prefixes: Vec::new(),
+            kind: MirrorKind::PrefixUrl,
+            target: String::new(),
+        },
+    };
+    policy.mirrors.push(rule);
+    policy
+        .mirrors
+        .last_mut()
+        .expect("just pushed mirror rule exists")
+}
+
+fn map_network_error(code: &'static str) -> &'static str {
+    match code {
+        "manual proxy requires address" => t::NET_ERR_PROXY_REQUIRED,
+        "proxy credentials must not be stored in settings" => t::NET_ERR_PROXY_CREDS,
+        "invalid proxy url" | "unsupported proxy scheme or missing host" | "proxy url too long" => {
+            t::NET_ERR_PROXY_SCHEME
+        }
+        "enabled mirror requires a target" => t::NET_ERR_MIRROR_TARGET_REQUIRED,
+        "invalid mirror url"
+        | "mirror url must use http or https"
+        | "mirror url must not embed credentials"
+        | "mirror target too long" => t::NET_ERR_MIRROR_URL,
+        _ => t::NET_ERR_GENERIC,
+    }
+}
+
+impl NetworkEditor {
+    pub(super) fn new(policy: &NetworkPolicy, w: &mut Window, cx: &mut Context<Shell>) -> Self {
+        let proxy_input = cx.new(|cx| {
+            InputState::new(w, cx)
+                .placeholder(t::NET_PROXY_URL_PLACEHOLDER)
+                .default_value(policy.proxy_url.clone())
+        });
+        let direct_rules_input = cx.new(|cx| {
+            InputState::new(w, cx)
+                .placeholder(t::NET_CUSTOM_DIRECT_PLACEHOLDER)
+                .default_value(format_rule_list(&policy.direct_rules))
+        });
+        let proxy_rules_input = cx.new(|cx| {
+            InputState::new(w, cx)
+                .placeholder(t::NET_CUSTOM_PROXY_PLACEHOLDER)
+                .default_value(format_rule_list(&policy.proxy_rules))
+        });
+        let hf_mirror_input = cx.new(|cx| {
+            InputState::new(w, cx)
+                .placeholder("hf-mirror.com")
+                .default_value(mirror_target(policy, MirrorKind::ReplaceHost))
+        });
+        let gh_mirror_input = cx.new(|cx| {
+            InputState::new(w, cx)
+                .placeholder(t::NET_MIRROR_GH_PLACEHOLDER)
+                .default_value(mirror_target(policy, MirrorKind::PrefixUrl))
+        });
+        let probe_url_input = cx.new(|cx| {
+            InputState::new(w, cx)
+                .placeholder(t::NET_TESTER_PLACEHOLDER)
+                .default_value(t::NET_TESTER_EXAMPLES[0].1)
+        });
+
+        cx.subscribe_in(
+            &proxy_input,
+            w,
+            |this, _, event: &InputEvent, w, cx| match event {
+                InputEvent::Change if this.network.error.take().is_some() => cx.notify(),
+                InputEvent::PressEnter { .. } => this.apply_manual_proxy(w, cx),
+                _ => {}
+            },
+        )
+        .detach();
+        for rules_input in [&direct_rules_input, &proxy_rules_input] {
+            cx.subscribe_in(
+                rules_input,
+                w,
+                |this, _, event: &InputEvent, w, cx| match event {
+                    InputEvent::Change if this.network.error.take().is_some() => cx.notify(),
+                    InputEvent::PressEnter { .. } => this.save_custom_rules(w, cx),
+                    _ => {}
+                },
+            )
+            .detach();
+        }
+        cx.subscribe_in(
+            &hf_mirror_input,
+            w,
+            |this, _, event: &InputEvent, w, cx| match event {
+                InputEvent::Change if this.network.error.take().is_some() => cx.notify(),
+                InputEvent::PressEnter { .. } => {
+                    this.save_mirror_target(MirrorKind::ReplaceHost, w, cx)
+                }
+                _ => {}
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &gh_mirror_input,
+            w,
+            |this, _, event: &InputEvent, w, cx| match event {
+                InputEvent::Change if this.network.error.take().is_some() => cx.notify(),
+                InputEvent::PressEnter { .. } => {
+                    this.save_mirror_target(MirrorKind::PrefixUrl, w, cx)
+                }
+                _ => {}
+            },
+        )
+        .detach();
+        cx.subscribe(&probe_url_input, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
+
+        Self {
+            proxy_mode_draft: policy.proxy_mode,
+            proxy_input,
+            direct_rules_input,
+            proxy_rules_input,
+            hf_mirror_input,
+            gh_mirror_input,
+            probe_url_input,
+            error: None,
+        }
+    }
+}
+
 /// 设置页与底栏可能同时可见，两个入口共享检查结果但各自保留交互状态。
 pub(super) fn release_link(id: &'static str, status: Release) -> Option<component::link::Link> {
     if let Release::Available { url, version } = status {
@@ -151,6 +334,127 @@ impl Shell {
         }
         self.focus.focus(w, cx);
         cx.notify();
+    }
+
+    /// 校验并热更新引擎与持久化中的网络策略；失败时保留旧策略并展示行内提示。
+    fn commit_network_policy(
+        &mut self,
+        next: NetworkPolicy,
+        toast_on_save: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Err(code) = next.validate() {
+            self.network.error = Some(map_network_error(code));
+            cx.notify();
+            return false;
+        }
+        match self.controller.set_network_policy(next.clone()) {
+            Ok(()) => {
+                self.network.proxy_mode_draft = next.proxy_mode;
+                self.network.error = None;
+                if toast_on_save {
+                    self.notify_toast(
+                        w,
+                        cx,
+                        toast::ToastKind::Success,
+                        t::TOAST_NETWORK_SAVED_TITLE,
+                        t::TOAST_NETWORK_SAVED_BODY,
+                    );
+                }
+                cx.notify();
+                true
+            }
+            Err(fault) => {
+                self.fault = Some(fault);
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    fn select_proxy_mode(&mut self, mode: ProxyMode, w: &mut Window, cx: &mut Context<Self>) {
+        self.network.proxy_mode_draft = mode;
+        self.network.error = None;
+        let mut next = self.controller.preferences().network;
+        next.proxy_mode = mode;
+        if mode == ProxyMode::Manual {
+            let typed = self.network.proxy_input.read(cx).value().trim().to_owned();
+            if typed.is_empty() {
+                // 切到手动代理但地址尚为空时，先展开地址栏并等待用户填写，避免回弹到旧标签。
+                self.network.proxy_input.focus_handle(cx).focus(w, cx);
+                cx.notify();
+                return;
+            }
+            next.proxy_url = typed;
+        }
+        self.commit_network_policy(next, false, w, cx);
+    }
+
+    fn apply_manual_proxy(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let mut next = self.controller.preferences().network;
+        next.proxy_mode = self.network.proxy_mode_draft;
+        next.proxy_url = self.network.proxy_input.read(cx).value().trim().to_owned();
+        if next.proxy_mode == ProxyMode::Manual && next.proxy_url.is_empty() {
+            self.network.error = Some(t::NET_ERR_PROXY_REQUIRED);
+            cx.notify();
+            return;
+        }
+        self.commit_network_policy(next, true, w, cx);
+    }
+
+    fn save_custom_rules(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let mut next = self.controller.preferences().network;
+        let direct = parse_rule_list(&self.network.direct_rules_input.read(cx).value());
+        let proxy = parse_rule_list(&self.network.proxy_rules_input.read(cx).value());
+        let direct_fmt = format_rule_list(&direct);
+        let proxy_fmt = format_rule_list(&proxy);
+        next.direct_rules = direct;
+        next.proxy_rules = proxy;
+        if self.commit_network_policy(next, true, w, cx) {
+            self.network
+                .direct_rules_input
+                .update(cx, |s, cx| s.set_value(direct_fmt, w, cx));
+            self.network
+                .proxy_rules_input
+                .update(cx, |s, cx| s.set_value(proxy_fmt, w, cx));
+        }
+    }
+
+    fn toggle_mirror(
+        &mut self,
+        kind: MirrorKind,
+        enabled: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut next = self.controller.preferences().network;
+        let typed = match kind {
+            MirrorKind::ReplaceHost => self.network.hf_mirror_input.read(cx).value(),
+            MirrorKind::PrefixUrl => self.network.gh_mirror_input.read(cx).value(),
+        };
+        let rule = ensure_mirror_mut(&mut next, kind);
+        rule.target = typed.trim().to_owned();
+        rule.enabled = enabled;
+        self.commit_network_policy(next, false, w, cx);
+    }
+
+    fn save_mirror_target(&mut self, kind: MirrorKind, w: &mut Window, cx: &mut Context<Self>) {
+        let mut next = self.controller.preferences().network;
+        let typed = match kind {
+            MirrorKind::ReplaceHost => self.network.hf_mirror_input.read(cx).value(),
+            MirrorKind::PrefixUrl => self.network.gh_mirror_input.read(cx).value(),
+        };
+        let trimmed = typed.trim().to_owned();
+        let rule = ensure_mirror_mut(&mut next, kind);
+        rule.target = trimmed.clone();
+        if self.commit_network_policy(next, true, w, cx) {
+            let input = match kind {
+                MirrorKind::ReplaceHost => &self.network.hf_mirror_input,
+                MirrorKind::PrefixUrl => &self.network.gh_mirror_input,
+            };
+            input.update(cx, |s, cx| s.set_value(trimmed, w, cx));
+        }
     }
 
     pub(super) fn apply_custom_seeds(
@@ -368,7 +672,7 @@ impl Shell {
                             .label(t::OPEN_FULL_SETTINGS)
                             .on_click(move |_, w, cx| {
                                 let _ = s_open.update(cx, |this, cx| {
-                                    this.pages.set_section(0);
+                                    this.pages.set_section(SECTION_APPEARANCE);
                                     this.navigate(2, w, cx);
                                 });
                             }),
@@ -769,10 +1073,21 @@ impl Shell {
                     .bg(theme.sidebar)
                     .children(
                         [
-                            (0, "appearance", Glyph::SunMoon, t::APPEARANCE),
-                            (1, "transfer", Glyph::Gauge, t::DOWNLOADS),
-                            (2, "keys", Glyph::Keyboard, t::SHORTCUTS),
-                            (3, "updates", Glyph::RotateCw, t::UPDATES),
+                            (
+                                SECTION_APPEARANCE,
+                                "appearance",
+                                Glyph::SunMoon,
+                                t::APPEARANCE,
+                            ),
+                            (SECTION_DOWNLOADS, "transfer", Glyph::Gauge, t::DOWNLOADS),
+                            (
+                                SECTION_NETWORK,
+                                "network",
+                                Glyph::Network,
+                                t::NETWORK_SETTINGS,
+                            ),
+                            (SECTION_SHORTCUTS, "keys", Glyph::Keyboard, t::SHORTCUTS),
+                            (SECTION_UPDATES, "updates", Glyph::RotateCw, t::UPDATES),
                         ]
                         .map(|(keys, id, icon, label)| {
                             Button::new(id)
@@ -800,10 +1115,15 @@ impl Shell {
                                 .max_w(rems(50.))
                                 .gap_1()
                                 .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(
-                                    [t::APPEARANCE, t::DOWNLOADS, t::SHORTCUTS, t::UPDATES]
-                                        [section],
+                                    [
+                                        t::APPEARANCE,
+                                        t::DOWNLOADS,
+                                        t::NETWORK_SETTINGS,
+                                        t::SHORTCUTS,
+                                        t::UPDATES,
+                                    ][section],
                                 ))
-                                .when(section != 2, |hdr| {
+                                .when(section != SECTION_SHORTCUTS, |hdr| {
                                     hdr.child(div().text_color(muted).text_xs().child(scope))
                                 }),
                         )
@@ -1228,7 +1548,623 @@ impl Shell {
                                     )),
                             )
                         })
-                        .when(section == 2, |view| {
+                        .when(section == SECTION_NETWORK, |view| {
+                            let net = &prefs.network;
+                            let show_proxy_input = self.network.proxy_mode_draft
+                                == ProxyMode::Manual
+                                || !net.proxy_url.is_empty();
+                            let hf_enabled = mirror_enabled(net, MirrorKind::ReplaceHost);
+                            let gh_enabled = mirror_enabled(net, MirrorKind::PrefixUrl);
+                            let probe_url =
+                                self.network.probe_url_input.read(cx).value().to_string();
+                            let probe_trace = net.preview(&probe_url, RouteOverride::Auto);
+                            let probe_origin_host = kit::extract_host(&probe_url);
+
+                            type ToggleCallback =
+                                Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
+                            let switch_row =
+                                |id: &'static str,
+                                 title: &'static str,
+                                 desc: &'static str,
+                                 checked: bool,
+                                 last: bool,
+                                 on_toggle: ToggleCallback| {
+                                    h_flex()
+                                        .min_h_12()
+                                        .py_2()
+                                        .gap_3()
+                                        .justify_between()
+                                        .items_center()
+                                        .when(!last, |r| r.border_b_1().border_color(row_divider))
+                                        .child(
+                                            v_flex()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap_0p5()
+                                                .child(div().text_sm().child(title))
+                                                .child(
+                                                    div().text_xs().text_color(muted).child(desc),
+                                                ),
+                                        )
+                                        .child(
+                                            Switch::new(id)
+                                                .small()
+                                                .checked(checked)
+                                                .accessibility_label(title)
+                                                .on_change(move |val, w, cx| on_toggle(val, w, cx)),
+                                        )
+                                };
+
+                            view.when_some(self.network.error, |v, msg| {
+                                v.child(div().max_w(rems(50.)).child(kit::StatusBanner::new(
+                                    kit::Tone::Danger,
+                                    Glyph::CircleAlert,
+                                    msg,
+                                )))
+                            })
+                            .child(
+                                // 卡片 1：代理出口、默认分流方向与域名规则组
+                                hero::whisper_card(cx)
+                                    .max_w(rems(50.))
+                                    .px_4()
+                                    .py_3()
+                                    .gap_2()
+                                    .child(
+                                        v_flex()
+                                            .gap_0p5()
+                                            .pb_1()
+                                            .child(
+                                                div()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child(t::NET_PROXY_CARD_TITLE),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .child(t::NET_PROXY_CARD_HINT),
+                                            ),
+                                    )
+                                    .child(
+                                        row(t::NET_PROXY_MODE, false).child(
+                                            TabBar::new("net-proxy-mode")
+                                                .segmented()
+                                                .small()
+                                                .children(t::NET_PROXY_MODES)
+                                                .selected_index(
+                                                    self.network.proxy_mode_draft.index(),
+                                                )
+                                                .on_click(cx.listener(
+                                                    |this, ix: &usize, w, cx| {
+                                                        this.select_proxy_mode(
+                                                            ProxyMode::from_index(*ix),
+                                                            w,
+                                                            cx,
+                                                        );
+                                                    },
+                                                )),
+                                        ),
+                                    )
+                                    .when(show_proxy_input, |card| {
+                                        card.child(
+                                            v_flex()
+                                                .py_2()
+                                                .gap_1p5()
+                                                .border_b_1()
+                                                .border_color(row_divider)
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(theme.secondary_foreground)
+                                                        .child(t::NET_PROXY_URL),
+                                                )
+                                                .child(
+                                                    h_flex()
+                                                        .gap_2()
+                                                        .child(
+                                                            div()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .font_family(mono_family.clone())
+                                                                .child(kit::styled_input(
+                                                                    Input::new(
+                                                                        &self.network.proxy_input,
+                                                                    )
+                                                                    .small(),
+                                                                    cx,
+                                                                )),
+                                                        )
+                                                        .child(
+                                                            Button::new("net-apply-proxy")
+                                                                .outline()
+                                                                .small()
+                                                                .label(t::NET_APPLY)
+                                                                .on_click(cx.listener(
+                                                                    |this, _, w, cx| {
+                                                                        this.apply_manual_proxy(
+                                                                            w, cx,
+                                                                        );
+                                                                    },
+                                                                )),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(muted)
+                                                        .child(t::NET_PROXY_URL_HINT),
+                                                ),
+                                        )
+                                    })
+                                    .child(
+                                        v_flex()
+                                            .py_2()
+                                            .gap_1p5()
+                                            .border_b_1()
+                                            .border_color(row_divider)
+                                            .child(
+                                                h_flex()
+                                                    .justify_between()
+                                                    .items_center()
+                                                    .gap_3()
+                                                    .child(t::NET_SPLIT_MODE)
+                                                    .child(
+                                                        TabBar::new("net-split-mode")
+                                                            .segmented()
+                                                            .small()
+                                                            .children(t::NET_SPLIT_MODES)
+                                                            .selected_index(net.split_mode.index())
+                                                            .on_click(cx.listener(
+                                                                |this, ix: &usize, w, cx| {
+                                                                    let mut next = this
+                                                                        .controller
+                                                                        .preferences()
+                                                                        .network;
+                                                                    next.split_mode =
+                                                                        SplitMode::from_index(*ix);
+                                                                    this.commit_network_policy(
+                                                                        next, false, w, cx,
+                                                                    );
+                                                                },
+                                                            )),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .child(t::NET_SPLIT_HINT),
+                                            ),
+                                    )
+                                    .child(switch_row(
+                                        "net-builtin-direct",
+                                        t::NET_BUILTIN_DIRECT_TITLE,
+                                        t::NET_BUILTIN_DIRECT_DESC,
+                                        net.builtin_direct_mirrors,
+                                        false,
+                                        Box::new(cx.listener(|this, checked: &bool, w, cx| {
+                                            let mut next = this.controller.preferences().network;
+                                            next.builtin_direct_mirrors = *checked;
+                                            this.commit_network_policy(next, false, w, cx);
+                                        })),
+                                    ))
+                                    .child(switch_row(
+                                        "net-builtin-hf",
+                                        t::NET_BUILTIN_HF_TITLE,
+                                        t::NET_BUILTIN_HF_DESC,
+                                        net.builtin_proxy_huggingface,
+                                        false,
+                                        Box::new(cx.listener(|this, checked: &bool, w, cx| {
+                                            let mut next = this.controller.preferences().network;
+                                            next.builtin_proxy_huggingface = *checked;
+                                            this.commit_network_policy(next, false, w, cx);
+                                        })),
+                                    ))
+                                    .child(switch_row(
+                                        "net-builtin-gh",
+                                        t::NET_BUILTIN_GH_TITLE,
+                                        t::NET_BUILTIN_GH_DESC,
+                                        net.builtin_proxy_github,
+                                        false,
+                                        Box::new(cx.listener(|this, checked: &bool, w, cx| {
+                                            let mut next = this.controller.preferences().network;
+                                            next.builtin_proxy_github = *checked;
+                                            this.commit_network_policy(next, false, w, cx);
+                                        })),
+                                    ))
+                                    .child(
+                                        v_flex()
+                                            .pt_2()
+                                            .gap_2p5()
+                                            .child(
+                                                v_flex()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(theme.secondary_foreground)
+                                                            .child(t::NET_CUSTOM_DIRECT),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .font_family(mono_family.clone())
+                                                            .child(kit::styled_input(
+                                                                Input::new(
+                                                                    &self
+                                                                        .network
+                                                                        .direct_rules_input,
+                                                                )
+                                                                .small(),
+                                                                cx,
+                                                            )),
+                                                    ),
+                                            )
+                                            .child(
+                                                v_flex()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(theme.secondary_foreground)
+                                                            .child(t::NET_CUSTOM_PROXY),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .font_family(mono_family.clone())
+                                                            .child(kit::styled_input(
+                                                                Input::new(
+                                                                    &self.network.proxy_rules_input,
+                                                                )
+                                                                .small(),
+                                                                cx,
+                                                            )),
+                                                    ),
+                                            )
+                                            .child(
+                                                h_flex().justify_end().child(
+                                                    Button::new("net-save-rules")
+                                                        .outline()
+                                                        .small()
+                                                        .label(t::NET_SAVE_RULES)
+                                                        .on_click(cx.listener(|this, _, w, cx| {
+                                                            this.save_custom_rules(w, cx);
+                                                        })),
+                                                ),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                // 卡片 2：镜像站加速与 0 字节回退
+                                hero::whisper_card(cx)
+                                    .max_w(rems(50.))
+                                    .px_4()
+                                    .py_3()
+                                    .gap_3()
+                                    .child(
+                                        v_flex()
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child(t::NET_MIRROR_CARD_TITLE),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .child(t::NET_MIRROR_CARD_HINT),
+                                            ),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .gap_2()
+                                            .pb_3()
+                                            .border_b_1()
+                                            .border_color(row_divider)
+                                            .child(
+                                                h_flex()
+                                                    .justify_between()
+                                                    .items_center()
+                                                    .gap_3()
+                                                    .child(
+                                                        v_flex()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .gap_0p5()
+                                                            .child(
+                                                                div()
+                                                                    .text_sm()
+                                                                    .font_weight(FontWeight::MEDIUM)
+                                                                    .child(t::NET_MIRROR_HF_NAME),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .text_color(muted)
+                                                                    .child(t::NET_MIRROR_HF_DESC),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        Switch::new("net-mirror-hf-switch")
+                                                            .small()
+                                                            .checked(hf_enabled)
+                                                            .accessibility_label(
+                                                                t::NET_MIRROR_HF_NAME,
+                                                            )
+                                                            .on_change(cx.listener(
+                                                                |this, checked: &bool, w, cx| {
+                                                                    this.toggle_mirror(
+                                                                        MirrorKind::ReplaceHost,
+                                                                        *checked,
+                                                                        w,
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            )),
+                                                    ),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .gap_2()
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .font_family(mono_family.clone())
+                                                            .child(kit::styled_input(
+                                                                Input::new(
+                                                                    &self.network.hf_mirror_input,
+                                                                )
+                                                                .small(),
+                                                                cx,
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        Button::new("net-save-hf-mirror")
+                                                            .outline()
+                                                            .small()
+                                                            .label(t::NET_APPLY)
+                                                            .on_click(cx.listener(
+                                                                |this, _, w, cx| {
+                                                                    this.save_mirror_target(
+                                                                        MirrorKind::ReplaceHost,
+                                                                        w,
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            )),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .gap_2()
+                                            .child(
+                                                h_flex()
+                                                    .justify_between()
+                                                    .items_center()
+                                                    .gap_3()
+                                                    .child(
+                                                        v_flex()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .gap_0p5()
+                                                            .child(
+                                                                div()
+                                                                    .text_sm()
+                                                                    .font_weight(FontWeight::MEDIUM)
+                                                                    .child(t::NET_MIRROR_GH_NAME),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .text_color(muted)
+                                                                    .child(t::NET_MIRROR_GH_DESC),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        Switch::new("net-mirror-gh-switch")
+                                                            .small()
+                                                            .checked(gh_enabled)
+                                                            .accessibility_label(
+                                                                t::NET_MIRROR_GH_NAME,
+                                                            )
+                                                            .on_change(cx.listener(
+                                                                |this, checked: &bool, w, cx| {
+                                                                    this.toggle_mirror(
+                                                                        MirrorKind::PrefixUrl,
+                                                                        *checked,
+                                                                        w,
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            )),
+                                                    ),
+                                            )
+                                            .child(
+                                                h_flex()
+                                                    .gap_2()
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .font_family(mono_family.clone())
+                                                            .child(kit::styled_input(
+                                                                Input::new(
+                                                                    &self.network.gh_mirror_input,
+                                                                )
+                                                                .small(),
+                                                                cx,
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        Button::new("net-save-gh-mirror")
+                                                            .outline()
+                                                            .small()
+                                                            .label(t::NET_APPLY)
+                                                            .on_click(cx.listener(
+                                                                |this, _, w, cx| {
+                                                                    this.save_mirror_target(
+                                                                        MirrorKind::PrefixUrl,
+                                                                        w,
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            )),
+                                                    ),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                // 卡片 3：实时下载路线测试器
+                                hero::whisper_card(cx)
+                                    .max_w(rems(50.))
+                                    .px_4()
+                                    .py_3()
+                                    .gap_2p5()
+                                    .child(
+                                        h_flex()
+                                            .justify_between()
+                                            .items_start()
+                                            .gap_2()
+                                            .child(
+                                                v_flex()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .gap_0p5()
+                                                    .child(
+                                                        div()
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .child(t::NET_TESTER_CARD_TITLE),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(muted)
+                                                            .child(t::NET_TESTER_CARD_HINT),
+                                                    ),
+                                            )
+                                            .child(h_flex().gap_1().flex_none().children(
+                                                t::NET_TESTER_EXAMPLES.into_iter().enumerate().map(
+                                                    |(ix, (label, sample_url))| {
+                                                        Button::new(("net-sample", ix as u64))
+                                                            .ghost()
+                                                            .xsmall()
+                                                            .label(label)
+                                                            .on_click(cx.listener(
+                                                                move |this, _, w, cx| {
+                                                                    this.network
+                                                                        .probe_url_input
+                                                                        .update(cx, |s, cx| {
+                                                                            s.set_value(
+                                                                                sample_url, w, cx,
+                                                                            )
+                                                                        });
+                                                                    cx.notify();
+                                                                },
+                                                            ))
+                                                    },
+                                                ),
+                                            )),
+                                    )
+                                    .child(
+                                        div().font_family(mono_family.clone()).child(
+                                            kit::styled_input(
+                                                Input::new(&self.network.probe_url_input)
+                                                    .small()
+                                                    .cleanable(true),
+                                                cx,
+                                            ),
+                                        ),
+                                    )
+                                    .child(if let Some(trace) = probe_trace {
+                                        let reason = trace.reason.clone();
+                                        let effective = trace.effective_host.clone();
+                                        let show_hop = effective.as_ref().is_some_and(|eff| {
+                                            trace.uses_mirror()
+                                                || probe_origin_host.as_deref()
+                                                    != Some(eff.as_str())
+                                        });
+                                        let hop_text = show_hop.then(|| {
+                                            format!(
+                                                "{} → {}",
+                                                probe_origin_host.as_deref().unwrap_or("—"),
+                                                effective.as_deref().unwrap_or("—")
+                                            )
+                                        });
+                                        let endpoint = trace
+                                            .uses_proxy()
+                                            .then(|| trace.proxy_endpoint.clone())
+                                            .flatten();
+                                        h_flex()
+                                            .px_3()
+                                            .py_2()
+                                            .gap_2p5()
+                                            .items_center()
+                                            .rounded_md()
+                                            .bg(theme.secondary.opacity(0.45))
+                                            .border_1()
+                                            .border_color(row_divider)
+                                            .child(
+                                                kit::RouteBadge::new(
+                                                    "settings-route-preview",
+                                                    trace,
+                                                )
+                                                .origin_url(probe_url)
+                                                .predicted(true)
+                                                .compact(false),
+                                            )
+                                            .child(
+                                                v_flex()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .gap_0p5()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(theme.foreground)
+                                                            .truncate()
+                                                            .child(reason),
+                                                    )
+                                                    .when_some(hop_text, |col, hop| {
+                                                        col.child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_family(mono_family.clone())
+                                                                .text_color(muted)
+                                                                .truncate()
+                                                                .child(hop),
+                                                        )
+                                                    }),
+                                            )
+                                            .when_some(endpoint, |bar, ep| {
+                                                bar.child(
+                                                    div()
+                                                        .flex_none()
+                                                        .text_xs()
+                                                        .font_family(mono_family.clone())
+                                                        .text_color(muted)
+                                                        .child(ep),
+                                                )
+                                            })
+                                            .into_any_element()
+                                    } else {
+                                        div()
+                                            .px_3()
+                                            .py_2()
+                                            .rounded_md()
+                                            .bg(theme.secondary.opacity(0.35))
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(t::ROUTE_PREVIEW_EMPTY)
+                                            .into_any_element()
+                                    }),
+                            )
+                        })
+                        .when(section == SECTION_SHORTCUTS, |view| {
                             let total = t::KEYS.len();
                             view.child(
                                 hero::whisper_card(cx)
@@ -1243,7 +2179,7 @@ impl Shell {
                                     )),
                             )
                         })
-                        .when(section == 3, |view| {
+                        .when(section == SECTION_UPDATES, |view| {
                             let status = self.controller.release();
                             let message = match &status {
                                 Release::Checking => t::CHECKING,
@@ -1424,7 +2360,33 @@ impl Limits {
 
 #[cfg(test)]
 mod tests {
-    use super::{Limits, Pages, Release, release_link, t};
+    use super::{
+        Limits, MirrorKind, NetworkPolicy, Pages, Release, ensure_mirror_mut, map_network_error,
+        release_link, t,
+    };
+
+    #[test]
+    fn maps_network_validation_errors_to_clear_chinese_copy() {
+        assert_eq!(
+            map_network_error("proxy credentials must not be stored in settings"),
+            t::NET_ERR_PROXY_CREDS
+        );
+        assert_eq!(
+            map_network_error("manual proxy requires address"),
+            t::NET_ERR_PROXY_REQUIRED
+        );
+        assert_eq!(
+            map_network_error("enabled mirror requires a target"),
+            t::NET_ERR_MIRROR_TARGET_REQUIRED
+        );
+        let mut policy = NetworkPolicy {
+            mirrors: Vec::new(),
+            ..Default::default()
+        };
+        let gh = ensure_mirror_mut(&mut policy, MirrorKind::PrefixUrl);
+        assert_eq!(gh.kind, MirrorKind::PrefixUrl);
+        assert!(!gh.enabled);
+    }
 
     #[test]
     fn release_link_requires_an_available_update() {

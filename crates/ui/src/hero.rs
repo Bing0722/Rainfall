@@ -281,7 +281,7 @@ impl Shell {
                             .label(format!("{}: {limit_label}", t::LIMIT))
                             .when(limited, |b| b.text_color(theme.yellow))
                             .on_click(cx.listener(|this, _, w, cx| {
-                                this.pages.set_section(1);
+                                this.pages.set_section(pages::SECTION_DOWNLOADS);
                                 this.navigate(2, w, cx);
                             })),
                     ),

@@ -6,6 +6,22 @@
 
 ## [Unreleased]
 
+## [0.6.62] - 2026-12-18
+
+- feat(ui): 新增网络与镜像设置页及实时下载路线测试器
+
+变更文件：新增 0、修改 9、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/hero.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/pages.rs`
+
 ## [0.6.61] - 2026-12-18
 
 - feat(ui): 添加下载路线角标悬停预览卡并接入列表、新建与详情视图
