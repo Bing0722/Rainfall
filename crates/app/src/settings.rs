@@ -43,6 +43,7 @@ pub struct Preferences {
     /// 前台自动识别剪贴板中的 HTTP/HTTPS 下载链接并弹出确认框（ADR-032）。
     #[serde(default = "default_true")]
     pub clipboard_monitor: bool,
+    pub completion: usize,
     pub classify: bool,
     pub directory: Option<String>,
     /// 代理模式、域名分流与镜像重写策略（ADR-031；严禁内嵌代理密码）。
@@ -70,6 +71,7 @@ impl Default for Preferences {
             automatic: true,
             auto_download_update: false,
             clipboard_monitor: true,
+            completion: 0,
             classify: true,
             directory: None,
             network: NetworkPolicy::default(),
@@ -90,6 +92,7 @@ impl Preferences {
         if p.directory
             .as_deref()
             .is_some_and(|d| !Path::new(d).is_absolute())
+            || p.completion > 2
             || p.theme > 3
             || p.backdrop > 4
             || p.palette.as_deref().is_some_and(|c| c.len() > 64)
@@ -207,6 +210,7 @@ mod tests {
         p.refresh_ms = 500;
         p.list_style = 1;
         p.rate = RATES[3];
+        p.completion = 2;
         p.keep = false;
         p.network.proxy_mode = rainfall_engine::transfer::routing::ProxyMode::Manual;
         p.network.proxy_url = "socks5://127.0.0.1:7897".into();
@@ -225,6 +229,7 @@ mod tests {
             r#"{"version":2}"#,
             r#"{"version":1,"density":3}"#,
             r#"{"version":1,"list_style":2}"#,
+            r#"{"version":1,"completion":3}"#,
             r#"{"version":1,"theme":4}"#,
             r#"{"version":1,"backdrop":5}"#,
             r#"{"version":1,"toast_placement":6}"#,

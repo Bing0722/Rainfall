@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [0.6.100] - 2026-12-20
+
+- feat(app): 支持配置下载完成后的自动操作
+
+变更文件：新增 0、修改 11、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/desktop.rs`
+- 修改 `crates/app/src/settings.rs`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/pages.rs`
+- 修改 `"docs/05-\347\225\214\351\235\242\350\256\276\350\256\241.md"`
+- 修改 `"docs/07-\350\256\276\350\256\241\345\206\263\347\255\226.md"`
+
 ## [0.6.99] - 2026-12-20
 
 - feat(ui): 在统计中心按创建时间汇总任务结果

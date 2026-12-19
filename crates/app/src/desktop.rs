@@ -13,6 +13,7 @@ pub enum Action {
 struct Snapshot {
     rows: HashMap<i64, Row>,
     written: i64,
+    just_completed: Option<Row>,
     removed: std::collections::HashSet<i64>,
     loaded: bool,
     fault: Option<Fault>,
@@ -43,6 +44,10 @@ impl Snapshot {
                 if let Some(previous) = self.rows.insert(row.id(), row.clone())
                     && previous.revision().0 == row.revision().0
                 {
+                    // 只在调度器提交完成的边沿触发，重建视图和文件复查都不能重放。
+                    if previous.state() != Completed && row.state() == Completed {
+                        self.just_completed = Some(row.clone());
+                    }
                     let delta = (row.downloaded() - previous.downloaded()).max(0);
                     self.written = self.written.saturating_add(delta);
                 }
@@ -64,6 +69,14 @@ impl Snapshot {
             Update::Error(f) => self.fault = Some(*f),
         }
         true
+    }
+    fn has_work(&self) -> bool {
+        self.rows.values().any(|r| {
+            matches!(
+                r.state(),
+                Queued | Probing | Downloading | Pausing | WaitingRetry | Verifying
+            )
+        })
     }
     fn snapshot(&self) -> Vec<Update> {
         let mut result = Vec::new();
@@ -106,6 +119,14 @@ impl Desktop {
     /// removing tasks must never add old offsets or retract recorded traffic.
     pub fn written_bytes(&self) -> i64 {
         self.snapshot.written
+    }
+
+    /// 主事件循环在接收每次更新后消费一次，与窗口和界面冻结状态无关。
+    pub fn take_completion(&mut self) -> Option<(Row, bool)> {
+        self.snapshot
+            .just_completed
+            .take()
+            .map(|row| (row, !self.snapshot.has_work()))
     }
 
     pub fn has_tray(&self) -> bool {
@@ -273,6 +294,38 @@ mod native {
             }
         }
     }
+}
+
+#[test]
+fn completion_only_fires_on_transition() {
+    let mut snapshot = Snapshot::default();
+    let make = |id, state, sequence| {
+        let mut t = TaskRecord::queued(id, 0, String::new(), String::new(), String::new());
+        t.state = state;
+        t.sequence = sequence;
+        Row {
+            record: t.into(),
+            speed: 0,
+        }
+    };
+    snapshot.apply(&Update::Loaded(vec![
+        make(1, Completed, 1),
+        make(2, Downloading, 1),
+        make(3, WaitingRetry, 1),
+    ]));
+    assert!(snapshot.just_completed.is_none());
+    let change = |sequence| Update::Changed {
+        row: make(2, Completed, sequence),
+        created: false,
+    };
+    assert!(snapshot.apply(&change(2)));
+    assert_eq!(snapshot.just_completed.take().unwrap().id(), 2);
+    assert!(snapshot.has_work());
+    snapshot.apply(&Update::Removed(3));
+    assert!(!snapshot.has_work());
+    assert!(snapshot.apply(&change(3)));
+    assert!(snapshot.just_completed.is_none());
+    assert!(!snapshot.apply(&change(2)));
 }
 
 #[test]

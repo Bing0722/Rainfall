@@ -188,6 +188,14 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                             }
                         }
                         Action::Update(update) => {
+                            let mut show=false;
+                            if let Some((row,idle))=desktop.take_completion(){
+                                match controller.preferences().completion{
+                                    1 if row.can_open()=>cx.update(|cx|downloads::open(&row,true,cx)),
+                                    2 if idle=>show=true,
+                                    _=>{}
+                                }
+                            }
                             if let Some((handle, shell)) = &current
                                 && handle
                                     .update(cx, |_, w, cx| {
@@ -196,6 +204,10 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                                     .is_err()
                             {
                                 current = None
+                            }
+                            if show{
+                                action=Action::Show;
+                                continue;
                             }
                         }
                     }

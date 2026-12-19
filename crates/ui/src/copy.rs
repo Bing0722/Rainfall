@@ -577,6 +577,8 @@ pub const REPLACE_HELP: &str =
     "保存后请手动继续。仅同源同路径且强 ETag 与长度一致时可尝试续传，否则需从头另存。";
 pub const SAVE_URL: &str = "保存链接";
 
+pub const COMPLETION: &str = "下载完成后";
+pub const COMPLETION_OPTIONS: [&str; 3] = ["无操作", "定位文件", "队列结束时显示窗口"];
 pub const CLASSIFY: &str = "按文件类型自动分类";
 pub const CLASSIFIED_BATCH: &str = "按文件类型分别保存到默认目录下";
 
