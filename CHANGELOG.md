@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.6.86] - 2026-12-19
+
+- feat(engine): 记录调度器事务确认事件
+
+变更文件：新增 0、修改 8、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/logging.rs`
+- 修改 `crates/engine/Cargo.toml`
+- 修改 `crates/engine/src/scheduler.rs`
+- 修改 `"docs/04-\344\270\213\350\275\275\345\274\225\346\223\216.md"`
+
 ## [0.6.85] - 2026-12-19
 
 - feat(app): 记录应用生命周期异常

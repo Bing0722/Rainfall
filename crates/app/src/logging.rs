@@ -170,6 +170,7 @@ impl Visit for Fields {
                     | "remove"
                     | "clean_exit"
                     | "verify"
+                    | "changed"
                     | "unknown"
             )
         {

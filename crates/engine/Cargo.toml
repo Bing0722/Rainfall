@@ -9,6 +9,7 @@ publish = false
 unsafe_code = "deny"
 
 [dependencies]
+tracing.workspace = true
 fs2.workspace = true
 httpdate.workspace = true
 reqwest.workspace = true

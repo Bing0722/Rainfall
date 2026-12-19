@@ -221,8 +221,8 @@ fn transition(t: &mut TaskRecord, to: TaskState) {
             t.local = LocalFile::Normal;
         }
     } else {
+        tracing::warn!(name:"invalid_transition",target:"app.engine.sched",task_id=t.id,generation=t.generation,from=format!("{:?}",t.state).as_str(),to=format!("{to:?}").as_str());
         debug_assert!(false, "invalid transition {:?} -> {to:?}", t.state);
-        eprintln!("invalid transition {:?} -> {to:?}", t.state);
     }
 }
 
@@ -341,6 +341,7 @@ impl Inbox {
         }
         .await;
         if let Err(error) = result {
+            tracing::error!(name:"scheduler_stopped",target:"app.engine.sched", "");
             let _ = events.send(Event::Error(error));
         }
     }
@@ -364,6 +365,7 @@ impl<S: TaskStore> Scheduler<S> {
         if !changed.is_empty() {
             self.store.save(&changed)?
         }
+        tracing::info!(name:"recovered",target:"app.engine.sched",tasks=self.tasks.len());
         let _ = self
             .inbox
             .events
@@ -374,6 +376,12 @@ impl<S: TaskStore> Scheduler<S> {
     fn commit(&mut self, mut t: TaskRecord, created: bool) -> Result<(), Fault> {
         stamp(&mut t);
         self.store.save(std::slice::from_ref(&t))?;
+        // 只有持久化成功后才确认状态，尤其不能提前记录已暂停。
+        if t.state == Failed {
+            tracing::error!(name:"task_failed",target:"app.engine.sched",task_id=t.id,generation=t.generation,sequence=t.sequence,reason=t.error.as_deref().unwrap_or("unknown"));
+        } else {
+            tracing::info!(name:"task_committed",target:"app.engine.sched",task_id=t.id,generation=t.generation,sequence=t.sequence,created,state=format!("{:?}",t.state).as_str(),bytes=t.segments.downloaded());
+        }
         if let Some(active) = self.active.get_mut(&t.id) {
             active.dirty = false;
         }
@@ -419,6 +427,7 @@ impl<S: TaskStore> Scheduler<S> {
             return Ok(());
         }
         self.client.limiter().set(Some(id), 0);
+        tracing::info!(name:"task_removed",target:"app.engine.sched",task_id=id,generation=t.generation);
         self.tasks.remove(&id);
         self.budgets.remove(&id);
         let _ = self.inbox.events.send(Event::Removed(id));
@@ -583,7 +592,7 @@ impl<S: TaskStore> Scheduler<S> {
                     dirty: false,
                 },
             );
-            eprintln!("app.engine.sched id={} active={}", t.id, self.active.len());
+            tracing::debug!(name:"scheduled",target:"app.engine.sched",task_id=t.id,generation=t.generation,active=self.active.len());
             let client = self.client.clone();
             let limit = self.limit;
             self.workers
@@ -724,19 +733,11 @@ impl<S: TaskStore> Scheduler<S> {
                         t.retries += 1;
                         t.error = error.map(str::to_owned);
                         transition(&mut t, WaitingRetry);
-                        eprintln!(
-                            "app.engine.sched id={id} active={} retry={} delay_ms={}",
-                            self.active.len(),
-                            t.retries,
-                            delay.as_millis()
-                        );
+                        tracing::warn!(name:"retry_planned",target:"app.engine.sched",task_id=id,generation=t.generation,attempt=t.retries,delay_ms=delay.as_millis() as u64,reason=reason(&e));
                         return self.commit(t, false);
                     }
                     Err(cause) => {
-                        eprintln!(
-                            "app.engine.sched id={id} active={} stop={cause}",
-                            self.active.len()
-                        );
+                        tracing::warn!(name:"retry_stopped",target:"app.engine.sched",task_id=id,generation=t.generation,reason=cause);
                         error = Some(cause)
                     }
                 }
