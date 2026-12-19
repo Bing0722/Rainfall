@@ -4,6 +4,8 @@ use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone)]
 pub(super) struct Draft {
+    table: Entity<TableState<downloads::Downloads>>,
+    repeat: Rc<Cell<bool>>,
     url: Entity<InputState>,
     controller: Controller,
     priority: Rc<Cell<usize>>,
@@ -16,11 +18,18 @@ pub(super) struct Draft {
 }
 
 impl Draft {
-    pub(super) fn new(w: &mut Window, cx: &mut Context<Shell>, controller: Controller) -> Self {
+    pub(super) fn new(
+        w: &mut Window,
+        cx: &mut Context<Shell>,
+        controller: Controller,
+        table: Entity<TableState<downloads::Downloads>>,
+    ) -> Self {
         let mut input = |placeholder: &'static str| {
             cx.new(|cx| InputState::new(w, cx).placeholder(placeholder))
         };
         let fields = Self {
+            table,
+            repeat: Rc::default(),
             url: input("https://"),
             directory: input(t::DEFAULT_DIR),
             name: input(t::AUTO_NAME),
@@ -40,6 +49,7 @@ impl Draft {
                     this.draft.submit(w, cx)
                 }
                 if matches!(event, InputEvent::Change) {
+                    this.draft.repeat.set(false);
                     this.draft.error.set(None);
                     w.refresh();
                 }
@@ -66,7 +76,15 @@ impl Draft {
     }
 
     fn submit(&self, w: &mut Window, cx: &mut App) {
-        if self.pending.replace(true) {
+        if (!self.repeat.get()
+            && self
+                .table
+                .read(cx)
+                .delegate()
+                .list
+                .contains_url(&self.url.read(cx).value()))
+            || self.pending.replace(true)
+        {
             return;
         }
         let result = self.controller.create_configured(
@@ -101,6 +119,7 @@ impl Draft {
         if w.has_active_dialog(cx) {
             return;
         }
+        self.repeat.set(false);
         let path = self.controller.downloads();
         self.directory.update(cx, |input, cx| {
             input.set_placeholder(
@@ -120,6 +139,8 @@ impl Draft {
                 fields.url.focus_handle(cx).focus(w, cx);
             }
             let url = fields.url.read(cx).value();
+            let duplicate = fields.table.read(cx).delegate().list.contains_url(&url);
+            let repeat = fields.repeat.clone();
             let pending = fields.pending.get();
             let submit = fields.clone();
             let priority = fields.priority.clone();
@@ -153,6 +174,18 @@ impl Draft {
                             )
                         },
                     ))
+                    .when(duplicate, |body| {
+                        body.child(
+                            Checkbox::new("allow-duplicate")
+                                .label(t::DUPLICATE)
+                                .checked(repeat.get())
+                                .disabled(pending)
+                                .on_change(move |checked, w, _| {
+                                    repeat.set(*checked);
+                                    w.refresh()
+                                }),
+                        )
+                    })
                     .child(field(t::SAVE, &fields.directory, pending, cx))
                     .child(field(t::NAME, &fields.name, pending, cx))
                     .child(
@@ -268,7 +301,11 @@ impl Draft {
                         Button::new("start")
                             .primary()
                             .loading(pending)
-                            .disabled(pending || !has_http_host(&url))
+                            .disabled(
+                                pending
+                                    || (duplicate && !fields.repeat.get())
+                                    || !has_http_host(&url),
+                            )
                             .label(if fields.immediate.get() {
                                 t::START
                             } else {

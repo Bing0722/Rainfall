@@ -492,3 +492,8 @@ pub const PRIORITY_VALUES: [rainfall_app::Priority; 3] = [
     rainfall_app::Priority::Normal,
     rainfall_app::Priority::High,
 ];
+
+pub const DUPLICATE: &str = "已有相同链接，仍要重复下载";
+pub fn duplicate_count(n: usize) -> String {
+    format!("默认跳过 {n} 个已有链接，勾选后重复下载")
+}

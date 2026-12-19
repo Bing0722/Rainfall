@@ -92,6 +92,8 @@ pub(super) struct QueueSummary {
 #[derive(Default)]
 pub struct TaskList {
     rows: BTreeMap<i64, Row>,
+    // 同一链接允许有多条记录，删除其中一条不能让其他记录失去匹配。
+    keys: BTreeMap<i64, String>,
     visible: Vec<i64>,
     removed: HashSet<i64>,
     pub(super) query: String,
@@ -108,7 +110,8 @@ impl TaskList {
         self.rows.get(&id)
     }
     pub(super) fn contains_url(&self, url: &str) -> bool {
-        self.rows.values().any(|r| r.url() == url)
+        let key = rainfall_app::download_key(url);
+        self.keys.values().any(|k| k == &key)
     }
     pub(super) fn visible_rows(&self) -> impl Iterator<Item = &Row> {
         self.visible.iter().filter_map(|id| self.rows.get(id))
@@ -178,8 +181,15 @@ impl TaskList {
 
     pub fn apply(&mut self, event: Update) {
         match event {
-            Update::Loaded(rows) => self.rows = rows.into_iter().map(|r| (r.id(), r)).collect(),
+            Update::Loaded(rows) => {
+                self.keys = rows
+                    .iter()
+                    .map(|r| (r.id(), rainfall_app::download_key(r.url())))
+                    .collect();
+                self.rows = rows.into_iter().map(|r| (r.id(), r)).collect();
+            }
             Update::Removed(id) => {
+                self.keys.remove(&id);
                 self.rows.remove(&id);
                 self.removed.insert(id);
             }
@@ -190,6 +200,10 @@ impl TaskList {
                 let old = self.rows.get(&row.id());
                 if old.is_some_and(|r| r.revision() >= row.revision()) {
                     return;
+                }
+                if old.is_none_or(|r| r.url() != row.url()) {
+                    self.keys
+                        .insert(row.id(), rainfall_app::download_key(row.url()));
                 }
                 let reorder = created
                     || old.is_none_or(|r| {

@@ -613,3 +613,20 @@ fn speed_tracker_smooths_bursty_chunks_and_decays_cleanly_on_stall() {
         0
     );
 }
+
+/// 片段不会发往服务器。查询参数可能选择不同资源，不能为匹配签名链接而删除。
+pub fn download_key(raw: &str) -> String {
+    let Ok(mut url) = reqwest::Url::parse(raw.trim()) else {
+        return raw.trim().to_owned();
+    };
+    url.set_fragment(None);
+    url.to_string()
+}
+
+#[test]
+fn duplicate_key_preserves_resource_selectors() {
+    let key = download_key("HTTPS://EXAMPLE.org:443/File?id=1#part");
+    assert_eq!(key, download_key("https://example.org/File?id=1"));
+    assert_ne!(key, download_key("https://example.org/File?id=2"));
+    assert_ne!(key, download_key("https://example.org/file?id=1"));
+}

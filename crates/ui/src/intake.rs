@@ -90,7 +90,11 @@ pub(super) fn extract_http_urls(text: &str) -> Vec<String> {
         cursor = start + end_rel.max(7);
 
         let candidate = trim_trailing_delimiters(raw_token);
-        if is_valid_download_url(candidate) && !out.iter().any(|seen| seen == candidate) {
+        if is_valid_download_url(candidate)
+            && !out.iter().any(|seen: &String| {
+                rainfall_app::download_key(seen) == rainfall_app::download_key(candidate)
+            })
+        {
             out.push(candidate.to_owned());
         }
     }
@@ -184,7 +188,9 @@ pub(super) fn extract_urls_from_paths(paths: &[PathBuf]) -> Vec<String> {
             if out.len() >= MAX_INTAKE_URLS {
                 break;
             }
-            if !out.iter().any(|seen| seen == &url) {
+            if !out.iter().any(|seen: &String| {
+                rainfall_app::download_key(seen) == rainfall_app::download_key(&url)
+            }) {
                 out.push(url);
             }
         }
@@ -200,7 +206,9 @@ fn parse_windows_url_shortcut(content: &str) -> Vec<String> {
             && key.trim().eq_ignore_ascii_case("url")
         {
             for url in extract_http_urls(value.trim()) {
-                if !urls.iter().any(|seen| seen == &url) {
+                if !urls.iter().any(|seen: &String| {
+                    rainfall_app::download_key(seen) == rainfall_app::download_key(&url)
+                }) {
                     urls.push(url);
                 }
             }
@@ -240,6 +248,8 @@ impl Shell {
         let controller = self.controller.clone();
         let draft = self.draft.clone();
         let shell = cx.weak_entity();
+        let table = self.table.clone();
+        let repeat = Rc::new(Cell::new(false));
         let route_override = Rc::new(Cell::new(RouteOverride::Auto));
         let save_dir = downloads::normalize_win_path(Path::new(&controller.downloads()))
             .display()
@@ -252,7 +262,15 @@ impl Shell {
             let mono = theme.mono_font_family.clone();
             let route_mode = route_override.get();
             let route_cell = route_override.clone();
-            let urls_for_submit = urls.clone();
+            let list = &table.read(cx).delegate().list;
+            let urls_for_submit: Vec<_> = urls
+                .iter()
+                .filter(|u| repeat.get() || !list.contains_url(u))
+                .cloned()
+                .collect();
+            let count = urls_for_submit.len();
+            let duplicates = urls.iter().filter(|u| list.contains_url(u)).count();
+            let include = repeat.clone();
             let ctrl_submit = controller.clone();
             let shell_submit = shell.clone();
             let is_single = urls.len() == 1;
@@ -278,6 +296,17 @@ impl Shell {
             .child(
                 v_flex()
                     .gap_3p5()
+                    .when(duplicates > 0, |body| {
+                        body.child(
+                            component::checkbox::Checkbox::new("repeat-intake")
+                                .label(t::duplicate_count(duplicates))
+                                .checked(include.get())
+                                .on_change(move |checked, w, _| {
+                                    include.set(*checked);
+                                    w.refresh()
+                                }),
+                        )
+                    })
                     .when(is_single, |body| {
                         let url = &urls[0];
                         let name = infer_filename(url);
@@ -483,11 +512,12 @@ impl Shell {
                             })
                             .child(
                                 Button::new("intake-start")
+                                    .disabled(count == 0)
                                     .primary()
                                     .label(if is_single {
                                         t::START.to_owned()
                                     } else {
-                                        t::intake_start_batch(urls.len())
+                                        t::intake_start_batch(count)
                                     })
                                     .on_click(move |_, w, cx| {
                                         let mut failed = None;
@@ -576,5 +606,15 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn intake_merges_fragment_variants() {
+        assert_eq!(
+            extract_http_urls(
+                "https://EXAMPLE.org:443/a#foo https://example.org/a#bar https://example.org/a?q"
+            )
+            .len(),
+            2
+        );
     }
 }
