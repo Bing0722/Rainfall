@@ -251,9 +251,15 @@ impl Shell {
         let table = self.table.clone();
         let repeat = Rc::new(Cell::new(false));
         let route_override = Rc::new(Cell::new(RouteOverride::Auto));
-        let save_dir = downloads::normalize_win_path(Path::new(&controller.downloads()))
-            .display()
-            .to_string();
+        let save_dir = if urls.len() == 1 {
+            downloads::normalize_win_path(Path::new(&controller.destination(&urls[0], "", "")))
+                .display()
+                .to_string()
+        } else if controller.preferences().classify {
+            t::CLASSIFIED_BATCH.to_owned()
+        } else {
+            controller.downloads()
+        };
 
         w.open_dialog(cx, move |dialog, w, cx| {
             let theme = cx.theme();

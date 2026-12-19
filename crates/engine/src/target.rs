@@ -83,8 +83,20 @@ fn fallback() -> String {
     )
 }
 
+/// 预览与占位共享叶名净化规则；查询串和片段不能参与扩展名判断。
+pub fn suggested_name(url: &str, name: &str) -> String {
+    let parsed = reqwest::Url::parse(url.trim()).ok();
+    let tail = parsed
+        .as_ref()
+        .and_then(|u| u.path_segments()?.next_back())
+        .unwrap_or_default();
+    download_name(name.trim(), "", tail, "download", 0)
+}
+
 /// Called only after the scheduler has durably committed a zero-offset run.
 pub fn reserve(task: &mut TaskRecord, disposition: &str, tail: &str) -> Result<File, TargetError> {
+    // 在阻塞工作线程中按需创建，取消新建或探测失败不会留下空分类目录。
+    std::fs::create_dir_all(&task.directory)?;
     let directory = Path::new(&task.directory).canonicalize()?;
     preflight(&directory, task.segments.total())?;
     let default = fallback();

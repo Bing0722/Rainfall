@@ -43,6 +43,7 @@ pub struct Preferences {
     /// 前台自动识别剪贴板中的 HTTP/HTTPS 下载链接并弹出确认框（ADR-032）。
     #[serde(default = "default_true")]
     pub clipboard_monitor: bool,
+    pub classify: bool,
     pub directory: Option<String>,
     /// 代理模式、域名分流与镜像重写策略（ADR-031；严禁内嵌代理密码）。
     pub network: NetworkPolicy,
@@ -69,6 +70,7 @@ impl Default for Preferences {
             automatic: true,
             auto_download_update: false,
             clipboard_monitor: true,
+            classify: true,
             directory: None,
             network: NetworkPolicy::default(),
         }

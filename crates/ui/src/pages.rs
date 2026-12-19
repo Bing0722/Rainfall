@@ -1553,108 +1553,131 @@ impl Shell {
                                 )
                             });
 
-                            let behavior_card =
-                                settings_card(|| {
-                                    hero::whisper_card(cx)
-                                .w_full()
-                                .px_4()
-                                .py_2()
-                                .child(
-                                    v_flex()
-                                        .py_2()
-                                        .gap_1p5()
-                                        .border_b_1()
-                                        .border_color(row_divider)
-                                        .child(
-                                            h_flex()
-                                                .justify_between()
-                                                .items_center()
-                                                .child(t::DEFAULT_LOCATION)
-                                                .child(
-                                                    h_flex()
-                                                        .gap_2()
-                                                        .child(
-                                                            Button::new("reset-directory")
-                                                                .ghost()
-                                                                .small()
-                                                                .h_8()
-                                                                .px_2p5()
-                                                                .label(t::SYSTEM_DIR)
-                                                                .disabled(prefs.directory.is_none())
-                                                                .on_click(cx.listener(
-                                                                    |this, _, _, cx| {
-                                                                        this.controller.configure(
-                                                                            |p| p.directory = None,
-                                                                        );
-                                                                        cx.notify()
-                                                                    },
-                                                                )),
-                                                        )
-                                                        .child(
-                                                            Button::new("choose-directory")
-                                                                .outline()
-                                                                .small()
-                                                                .h_8()
-                                                                .px_3()
-                                                                .label(t::BROWSE)
-                                                                .on_click(cx.listener(
-                                                                    |this, _, w, cx| {
-                                                                        this.choose_directory(w, cx)
-                                                                    },
-                                                                )),
-                                                        ),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .font_family(mono_family.clone())
-                                                .text_xs()
-                                                .text_color(muted)
-                                                .child(self.controller.downloads()),
-                                        ),
-                                )
-                                .children(close_controls.into_iter().map(
-                                    |(key, label, choices, index)| {
-                                        row(label, false).child(
-                                            TabBar::new(key)
+                            let behavior_card = settings_card(|| {
+                                hero::whisper_card(cx)
+                                    .w_full()
+                                    .px_4()
+                                    .py_2()
+                                    .child(
+                                        v_flex()
+                                            .py_2()
+                                            .gap_1p5()
+                                            .border_b_1()
+                                            .border_color(row_divider)
+                                            .child(
+                                                h_flex()
+                                                    .justify_between()
+                                                    .items_center()
+                                                    .child(t::DEFAULT_LOCATION)
+                                                    .child(
+                                                        h_flex()
+                                                            .gap_2()
+                                                            .child(
+                                                                Button::new("reset-directory")
+                                                                    .ghost()
+                                                                    .small()
+                                                                    .h_8()
+                                                                    .px_2p5()
+                                                                    .label(t::SYSTEM_DIR)
+                                                                    .disabled(
+                                                                        prefs.directory.is_none(),
+                                                                    )
+                                                                    .on_click(cx.listener(
+                                                                        |this, _, _, cx| {
+                                                                            this.controller
+                                                                                .configure(|p| {
+                                                                                    p.directory =
+                                                                                        None
+                                                                                });
+                                                                            cx.notify()
+                                                                        },
+                                                                    )),
+                                                            )
+                                                            .child(
+                                                                Button::new("choose-directory")
+                                                                    .outline()
+                                                                    .small()
+                                                                    .h_8()
+                                                                    .px_3()
+                                                                    .label(t::BROWSE)
+                                                                    .on_click(cx.listener(
+                                                                        |this, _, w, cx| {
+                                                                            this.choose_directory(
+                                                                                w, cx,
+                                                                            )
+                                                                        },
+                                                                    )),
+                                                            ),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .font_family(mono_family.clone())
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .child(self.controller.downloads()),
+                                            ),
+                                    )
+                                    .children(close_controls.into_iter().map(
+                                        |(key, label, choices, index)| {
+                                            row(label, false).child(
+                                                TabBar::new(key)
+                                                    .segmented()
+                                                    .small()
+                                                    .children(choices.iter().copied())
+                                                    .selected_index(index)
+                                                    .on_click(cx.listener(
+                                                        move |this, i: &usize, _, cx| {
+                                                            let mut updated =
+                                                                *cx.global::<Limits>();
+                                                            let result = updated.change(
+                                                                key,
+                                                                *i,
+                                                                &this.controller,
+                                                                cx,
+                                                            );
+                                                            if result.is_ok() {
+                                                                cx.set_global(updated)
+                                                            }
+                                                            this.fault = result.err();
+                                                            cx.notify();
+                                                        },
+                                                    )),
+                                            )
+                                        },
+                                    ))
+                                    .child(
+                                        row(t::CLASSIFY, false).child(
+                                            TabBar::new("classify")
                                                 .segmented()
                                                 .small()
-                                                .children(choices.iter().copied())
-                                                .selected_index(index)
-                                                .on_click(cx.listener(
-                                                    move |this, i: &usize, _, cx| {
-                                                        let mut updated = *cx.global::<Limits>();
-                                                        let result = updated.change(
-                                                            key,
-                                                            *i,
-                                                            &this.controller,
-                                                            cx,
-                                                        );
-                                                        if result.is_ok() {
-                                                            cx.set_global(updated)
-                                                        }
-                                                        this.fault = result.err();
-                                                        cx.notify();
-                                                    },
-                                                )),
-                                        )
-                                    },
-                                ))
-                                .child(
-                                    row(t::CLIPBOARD_MONITOR, true).child(
-                                        TabBar::new("clipboard-monitor")
-                                            .segmented()
-                                            .small()
-                                            .children(t::AUTO_OPTIONS)
-                                            .selected_index(usize::from(prefs.clipboard_monitor))
-                                            .on_click(cx.listener(|this, i: &usize, _, cx| {
-                                                this.controller
-                                                    .configure(|p| p.clipboard_monitor = *i == 1);
-                                                cx.notify();
-                                            })),
-                                    ),
-                                )
-                                });
+                                                .children(t::AUTO_OPTIONS)
+                                                .selected_index(usize::from(prefs.classify))
+                                                .on_click(cx.listener(|this, i: &usize, _, cx| {
+                                                    this.controller
+                                                        .configure(|p| p.classify = *i == 1);
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                    )
+                                    .child(
+                                        row(t::CLIPBOARD_MONITOR, true).child(
+                                            TabBar::new("clipboard-monitor")
+                                                .segmented()
+                                                .small()
+                                                .children(t::AUTO_OPTIONS)
+                                                .selected_index(usize::from(
+                                                    prefs.clipboard_monitor,
+                                                ))
+                                                .on_click(cx.listener(|this, i: &usize, _, cx| {
+                                                    this.controller.configure(|p| {
+                                                        p.clipboard_monitor = *i == 1
+                                                    });
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                    )
+                            });
 
                             view.child(two_col(transfer_card, behavior_card))
                         })

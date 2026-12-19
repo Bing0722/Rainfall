@@ -149,6 +149,17 @@ impl Controller {
             .directory
             .unwrap_or_else(|| self.downloads.clone())
     }
+    /// 预览和入队共用目录选择逻辑，手动目录始终原样优先。
+    pub fn destination(&self, url: &str, directory: &str, name: &str) -> String {
+        let prefs = self.preferences();
+        destination(
+            prefs.directory.as_deref().unwrap_or(&self.downloads),
+            prefs.classify,
+            url,
+            directory,
+            name,
+        )
+    }
     pub fn is_portable(&self) -> bool {
         self.portable
     }
@@ -193,11 +204,7 @@ impl Controller {
         route_override: RouteOverride,
         priority: Priority,
     ) -> Result<(), Fault> {
-        let directory = if directory.trim().is_empty() {
-            self.downloads()
-        } else {
-            directory.trim().to_owned()
-        };
+        let directory = self.destination(url, directory, name);
         self.handle.create_with_route(
             Spec {
                 url: url.trim().to_owned(),
@@ -644,4 +651,55 @@ fn duplicate_key_preserves_resource_selectors() {
     assert_eq!(key, download_key("https://example.org/File?id=1"));
     assert_ne!(key, download_key("https://example.org/File?id=2"));
     assert_ne!(key, download_key("https://example.org/file?id=1"));
+}
+
+/// 目录名是固定白名单，远端文件名只参与扩展名匹配，不能注入路径。
+fn destination(base: &str, enabled: bool, url: &str, directory: &str, name: &str) -> String {
+    if !directory.trim().is_empty() {
+        return directory.trim().to_owned();
+    }
+    if !enabled || base.is_empty() {
+        return base.to_owned();
+    }
+    let leaf = rainfall_engine::target::suggested_name(url, name);
+    let ext = std::path::Path::new(&leaf)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let category = match ext.as_str() {
+        "pdf" | "doc" | "docx" | "ppt" | "pptx" | "xls" | "xlsx" | "csv" | "txt" | "md"
+        | "epub" | "rtf" | "odt" => "文档",
+        "png" | "jpg" | "jpeg" | "webp" | "avif" | "gif" | "bmp" | "svg" | "heic" | "tiff" => {
+            "图片"
+        }
+        "flac" | "wav" | "mp3" | "ogg" | "opus" | "m4a" | "aac" => "音频",
+        "mp4" | "mov" | "mkv" | "avi" | "webm" | "m4v" | "flv" | "wmv" => "视频",
+        "zip" | "7z" | "rar" | "gz" | "tar" | "xz" | "zst" | "tgz" | "bz2" => "压缩包",
+        "exe" | "msi" | "msix" | "apk" | "dmg" | "deb" | "rpm" | "iso" => "软件",
+        "gguf" | "safetensors" | "onnx" | "ckpt" | "pt" | "pth" => "模型",
+        _ => return base.to_owned(),
+    };
+    PathBuf::from(base).join(category).display().to_string()
+}
+
+#[test]
+fn classification_obeys_manual_name_and_directory() {
+    let url = "https://example.org/book%2EPDF?file=a.zip#b.png";
+    let pick = |manual, name| destination("base", true, url, manual, name);
+    assert_eq!(pick("manual", "a.jpg"), "manual");
+    assert_eq!(
+        PathBuf::from(pick("", "")),
+        PathBuf::from("base").join("文档")
+    );
+    assert_eq!(
+        PathBuf::from(pick("", "a.JPG")),
+        PathBuf::from("base").join("图片")
+    );
+    assert_eq!(pick("", "unknown.part"), "base");
+    assert_eq!(destination("base", false, url, "", ""), "base");
+    assert_eq!(
+        destination("base", true, "https://example.org/get?file=x.mp4", "", ""),
+        "base"
+    );
 }

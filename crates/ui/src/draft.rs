@@ -123,7 +123,9 @@ impl Draft {
         let path = self.controller.downloads();
         self.directory.update(cx, |input, cx| {
             input.set_placeholder(
-                if path.is_empty() {
+                if self.controller.preferences().classify {
+                    t::AUTO_DIRECTORY.to_owned()
+                } else if path.is_empty() {
                     t::DEFAULT_DIR.to_owned()
                 } else {
                     path
@@ -186,7 +188,21 @@ impl Draft {
                                 }),
                         )
                     })
-                    .child(field(t::SAVE, &fields.directory, pending, cx))
+                    .child(field(t::SAVE, &fields.directory, pending, cx).when(
+                        fields.directory.read(cx).value().trim().is_empty() && has_http_host(&url),
+                        |view| {
+                            let path = fields.controller.destination(
+                                &url,
+                                "",
+                                &fields.name.read(cx).value(),
+                            );
+                            view.when(fields.controller.preferences().classify, |view| {
+                                view.child(
+                                    div().text_xs().text_color(cx.theme().primary).child(path),
+                                )
+                            })
+                        },
+                    ))
                     .child(field(t::NAME, &fields.name, pending, cx))
                     .child(
                         v_flex()
