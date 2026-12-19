@@ -188,6 +188,37 @@ fn window_end(start: i64, end: i64, size: i64) -> i64 {
     if end - next < 2 * MIB { end } else { next }
 }
 
+/// 只调整后续请求的准入，不撤销已在读取或等待写入的请求。
+struct Concurrency {
+    ceiling: usize,
+    current: usize,
+    successes: u8,
+}
+
+impl Concurrency {
+    fn new(ceiling: usize, retries: u8) -> Self {
+        let current = ceiling.checked_shr(u32::from(retries)).unwrap_or(0).max(1);
+        Self {
+            ceiling,
+            current,
+            successes: 0,
+        }
+    }
+
+    fn observe(&mut self, success: bool) {
+        if !success {
+            self.current = (self.current / 2).max(1);
+            self.successes = 0;
+        } else {
+            self.successes += 1;
+            if self.successes == 2 {
+                self.current = (self.current + 1).min(self.ceiling);
+                self.successes = 0;
+            }
+        }
+    }
+}
+
 struct Pending {
     segment: usize,
     offset: i64,
@@ -209,6 +240,7 @@ impl Prepared {
             Self::Ranges { client, limit } => (client, limit),
         };
         let task = Arc::new(task);
+        let mut concurrency = Concurrency::new(limit, task.retries);
         let mut gaps = Vec::new();
         let mut writer = Writer::start(run, file, task.segments.clone());
         let mut readers = JoinSet::new();
@@ -225,7 +257,7 @@ impl Prepared {
         let mut sequence = 0;
         let result = async {
             loop {
-                while readers.len() < limit {
+                while readers.len() < concurrency.current {
                     let Some((index, mut row, size)) = pending.pop_front() else {
                         break;
                     };
@@ -253,6 +285,7 @@ impl Prepared {
                     _=&mut stop=>return Err(TransferError::Interrupted),
                     Some(done)=readers.join_next()=>{
                         let (index,result,row,size)=done.map_err(|_|WriteError::Stopped)?;
+                        concurrency.observe(result.is_ok());
                         if let Err(e)=result{
                             if !e.transient() || matches!(e,TransferError::Throttled(_)){return Err(e)}
                             gaps.push(index);
@@ -400,6 +433,24 @@ impl HttpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn backs_off_and_recovers_within_cap() {
+        let mut budget = Concurrency::new(6, 1);
+        assert_eq!(budget.current, 3);
+        budget.observe(true);
+        budget.observe(false);
+        assert_eq!(budget.current, 1);
+        budget.observe(true);
+        assert_eq!(budget.current, 1);
+        budget.observe(true);
+        assert_eq!(budget.current, 2);
+        for _ in 0..100 {
+            budget.observe(true);
+        }
+        assert_eq!(budget.current, 6);
+        assert_eq!(Concurrency::new(4, u8::MAX).current, 1);
+    }
+
     #[test]
     fn scales_windows_without_splitting_tiny_tails() {
         assert_eq!(window_size(INITIAL, Duration::ZERO), 64 * MIB);
