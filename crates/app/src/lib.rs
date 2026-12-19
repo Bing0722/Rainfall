@@ -339,6 +339,18 @@ pub struct Row {
     speed: i64,
 }
 impl Row {
+    /// 必须在后台线程调用。校验期间文件可能被移动，返回结果前再核对一次路径身份。
+    pub fn verify_sha256(&self, expected: &str) -> Result<bool, Fault> {
+        let expected = updater::normalize_sha256_hex(expected).ok_or(Fault::Invalid)?;
+        if !self.can_open() {
+            return Err(Fault::FileChanged);
+        }
+        let file =
+            rainfall_engine::target::open_verified(&self.record).map_err(|_| Fault::FileChanged)?;
+        let actual = updater::sha256_reader(file).map_err(|_| Fault::FileChanged)?;
+        rainfall_engine::target::verify(&self.record).map_err(|_| Fault::FileChanged)?;
+        Ok(actual == expected)
+    }
     pub fn priority(&self) -> Priority {
         self.record.priority
     }

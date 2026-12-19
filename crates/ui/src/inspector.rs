@@ -662,7 +662,19 @@ impl Shell {
                                                 }),
                                         ),
                                 )
-                                .child(meta_row(t::SOURCE_URL, display_url, true, cx)),
+                                .child(meta_row(t::SOURCE_URL, display_url, true, cx))
+                                .when(avail.open, |section| {
+                                    let target = row.clone();
+                                    section.child(
+                                        Button::new(("check-sha256", id as u64))
+                                            .outline()
+                                            .small()
+                                            .label(t::CHECK_HASH)
+                                            .on_click(move |_, w, cx| {
+                                                open_hash_dialog(target.clone(), w, cx)
+                                            }),
+                                    )
+                                }),
                         ),
                 ),
             )
@@ -800,6 +812,93 @@ impl Shell {
             )
             .into_any_element()
     }
+}
+
+/// 结果只属于本次弹窗与输入的摘要；关闭后后台回执不能覆盖其他任务。
+fn open_hash_dialog(row: Row, w: &mut Window, cx: &mut App) {
+    use gpui_kit::{AppContext as _, component::input::InputState};
+    use std::{cell::Cell, rc::Rc};
+    let input = cx.new(|cx| InputState::new(w, cx).placeholder(t::HASH_FORMAT));
+    let busy = Rc::new(Cell::new(false));
+    let message = Rc::new(Cell::new(None::<&'static str>));
+    let first = Cell::new(true);
+    w.open_dialog(cx, move |dialog, w, cx| {
+        if first.replace(false) {
+            input.focus_handle(cx).focus(w, cx);
+        }
+        let pending = busy.get();
+        let field = input.clone();
+        let target = row.clone();
+        let progress = busy.clone();
+        let result = message.clone();
+        kit::apply_overlay_surface(dialog.title(t::CHECK_HASH).w(w.rem_size() * 36.), cx)
+            .child(
+                v_flex()
+                    .gap_3()
+                    .child(div().truncate().child(row.name().to_owned()))
+                    .child(super::draft::field(
+                        t::HASH_EXPECTED,
+                        &input,
+                        pending || message.get().is_some_and(|m| m != t::HASH_FORMAT),
+                        cx,
+                    ))
+                    .when_some(message.get(), |v, msg| v.child(div().text_sm().child(msg))),
+            )
+            .footer(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("close-hash")
+                            .outline()
+                            .label(t::CLOSE)
+                            .on_click(|_, w, cx| w.close_dialog(cx)),
+                    )
+                    .when(message.get().is_none_or(|m| m == t::HASH_FORMAT), |bar| {
+                        bar.child(
+                            Button::new("start-hash")
+                                .primary()
+                                .loading(pending)
+                                .disabled(pending)
+                                .label(t::HASH_START)
+                                .on_click(move |_, w, cx| {
+                                    let value = field.read(cx).value().to_string();
+                                    if value.trim().len() != 64
+                                        || !value.trim().bytes().all(|b| b.is_ascii_hexdigit())
+                                    {
+                                        result.set(Some(t::HASH_FORMAT));
+                                        w.refresh();
+                                        return;
+                                    }
+                                    if progress.replace(true) {
+                                        return;
+                                    }
+                                    result.set(None);
+                                    w.refresh();
+                                    let target = target.clone();
+                                    let work = cx
+                                        .background_executor()
+                                        .spawn(async move { target.verify_sha256(&value) });
+                                    let done = progress.clone();
+                                    let output = result.clone();
+                                    w.spawn(cx, async move |cx| {
+                                        let msg = match work.await {
+                                            Ok(true) => t::HASH_MATCH,
+                                            Ok(false) => t::HASH_MISMATCH,
+                                            Err(_) => t::HASH_UNAVAILABLE,
+                                        };
+                                        let _ = cx.update(|w, _| {
+                                            done.set(false);
+                                            output.set(Some(msg));
+                                            w.refresh()
+                                        });
+                                    })
+                                    .detach();
+                                }),
+                        )
+                    }),
+            )
+    });
 }
 
 #[cfg(test)]

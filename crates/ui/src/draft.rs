@@ -318,7 +318,12 @@ impl Draft {
     }
 }
 
-fn field(label: &'static str, input: &Entity<InputState>, pending: bool, cx: &App) -> Div {
+pub(super) fn field(
+    label: &'static str,
+    input: &Entity<InputState>,
+    pending: bool,
+    cx: &App,
+) -> Div {
     v_flex()
         .gap_1p5()
         .child(

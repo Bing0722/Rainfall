@@ -497,3 +497,11 @@ pub const DUPLICATE: &str = "已有相同链接，仍要重复下载";
 pub fn duplicate_count(n: usize) -> String {
     format!("默认跳过 {n} 个已有链接，勾选后重复下载")
 }
+
+pub const CHECK_HASH: &str = "校验 SHA-256…";
+pub const HASH_EXPECTED: &str = "可信来源提供的 SHA-256";
+pub const HASH_FORMAT: &str = "请输入 64 位十六进制摘要";
+pub const HASH_START: &str = "开始校验";
+pub const HASH_MATCH: &str = "校验通过，文件与预期摘要一致。";
+pub const HASH_MISMATCH: &str = "摘要不一致，请核对来源，暂勿打开文件。";
+pub const HASH_UNAVAILABLE: &str = "无法读取文件或文件已变化，请检查保存位置。";

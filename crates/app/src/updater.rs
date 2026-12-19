@@ -137,7 +137,7 @@ pub fn parse_release_digests(body: &str) -> (Option<String>, Option<String>) {
     (zip_hash, exe_hash)
 }
 
-fn normalize_sha256_hex(raw: &str) -> Option<String> {
+pub(crate) fn normalize_sha256_hex(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
         Some(trimmed.to_ascii_lowercase())
@@ -148,7 +148,10 @@ fn normalize_sha256_hex(raw: &str) -> Option<String> {
 
 /// 流式计算本地文件的 SHA-256 小写十六进制摘要。
 pub fn sha256_file(path: &Path) -> io::Result<String> {
-    let mut file = File::open(path)?;
+    sha256_reader(File::open(path)?)
+}
+
+pub(crate) fn sha256_reader(mut file: impl Read) -> io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
@@ -738,5 +741,16 @@ mod tests {
         assert!(script.contains("Move-Item -LiteralPath $BackupExe -Destination $TargetExe"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod file_digest_tests {
+    #[test]
+    fn matches_known_file_digest() {
+        let actual = super::sha256_reader(&b"abc"[..]).unwrap();
+        let expected = "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD";
+        assert_eq!(super::normalize_sha256_hex(expected), Some(actual));
+        assert!(super::normalize_sha256_hex(&"x".repeat(64)).is_none());
     }
 }

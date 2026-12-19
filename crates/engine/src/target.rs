@@ -110,9 +110,15 @@ pub fn reserve(task: &mut TaskRecord, disposition: &str, tail: &str) -> Result<F
 }
 
 pub fn verify(task: &TaskRecord) -> Result<(), TargetError> {
+    open_verified(task).map(drop)
+}
+
+/// 将已核对身份的句柄交给只读校验者，避免检查后按路径再次打开另一文件。
+pub fn open_verified(task: &TaskRecord) -> Result<File, TargetError> {
     let path = task.path.as_deref().ok_or(TargetError::Changed)?;
     let file = File::open(path).map_err(|_| TargetError::Changed)?;
-    check(task, &file)
+    check(task, &file)?;
+    Ok(file)
 }
 
 fn modified(file: &File) -> io::Result<u128> {
