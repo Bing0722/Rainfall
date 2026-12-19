@@ -560,3 +560,57 @@ fn diagnosis_distinguishes_remote_failures() {
     }
     assert_eq!(reason(&TransferError::Gaps(vec![1])), "incomplete");
 }
+
+#[tokio::test]
+async fn failed_preflight_warns_without_advancing_and_clears_after_removal() {
+    use std::io::{BufRead, BufReader, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/large", server.local_addr().unwrap());
+    // 只返回探测头；预检须在创建文件前拒绝远超可用容量的长度。
+    const TOTAL: i64 = 1 << 60;
+    let worker = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut s, _) = server.accept().unwrap();
+            let _ = BufReader::new(&s)
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|s| !s.is_empty())
+                .count();
+            write!(s,"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-0/{TOTAL}\r\nContent-Length: 1\r\nETag: \"v1\"\r\nConnection: close\r\n\r\na").unwrap();
+        }
+    });
+    let (handle, inbox, mut events) = channels();
+    let job = tokio::spawn(inbox.run(Ok(Store::default())));
+    handle
+        .create(Spec {
+            url,
+            immediate: true,
+            ..spec()
+        })
+        .unwrap();
+    time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Event::Changed(t) = events.recv().await.unwrap()
+                && t.state == Failed
+            {
+                assert_eq!(t.error.as_deref(), Some("space"));
+                assert_eq!(t.segments.downloaded(), 0);
+                assert!(t.path.is_none());
+                while handle.space_warnings().is_empty() {
+                    time::sleep(Duration::from_millis(50)).await;
+                }
+                assert_eq!(handle.space_warnings()[0].required, TOTAL);
+                handle.remove(t.id).unwrap();
+                while !handle.space_warnings().is_empty() {
+                    time::sleep(Duration::from_millis(50)).await;
+                }
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    handle.shutdown();
+    job.await.unwrap();
+    worker.join().unwrap();
+}

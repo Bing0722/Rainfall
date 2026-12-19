@@ -368,18 +368,6 @@ pub fn diagnosis(row: &rainfall_app::Row) -> Option<String> {
         Some(failure(code))
     }
 }
-#[cfg(test)]
-mod diagnosis_tests {
-    #[test]
-    fn advice_is_local_and_specific() {
-        use super::{Recovery, failure, recovery};
-        assert_eq!(recovery("forbidden"), Recovery::Replace);
-        assert_eq!(recovery("proxy"), Recovery::Network);
-        assert_eq!(recovery("permission"), Recovery::Directory);
-        assert!(failure("exhausted:server").contains("服务器"));
-        assert!(!failure("opaque?token=secret").contains("secret"));
-    }
-}
 pub const PARALLEL: &str = "同时下载任务数";
 pub const CONNECTIONS: &str = "每任务连接数";
 pub const RETRIES: &str = "自动重试次数";
@@ -582,3 +570,49 @@ pub const CLASSIFY: &str = "按文件类型自动分类";
 pub const CLASSIFIED_BATCH: &str = "按文件类型分别保存到默认目录下";
 
 pub const AUTO_DIRECTORY: &str = "留空自动分类，填写目录可指定位置";
+
+pub fn space_warning(warnings: &[rainfall_app::SpaceWarning]) -> Option<String> {
+    let first = warnings.first()?;
+    let mut text = if let Some(free) = first.available
+        && first.required == 0
+        && first.unknown > 0
+    {
+        format!(
+            "磁盘空间偏低 · {} 所在卷仅剩 {}，请留意后续下载",
+            first.directory,
+            super::list::bytes(free)
+        )
+    } else if let Some(free) = first.available {
+        format!(
+            "磁盘空间预警 · {} 所在卷可用 {}，队列预计还需 {}（另留 5% 余量）",
+            first.directory,
+            super::list::bytes(free),
+            super::list::bytes(first.required)
+        )
+    } else {
+        format!(
+            "无法查询 {} 的剩余空间，请检查磁盘连接与目录权限",
+            first.directory
+        )
+    };
+    if first.unknown > 0 {
+        text.push_str(&format!("，另有 {} 项大小未知", first.unknown));
+    }
+    if warnings.len() > 1 {
+        text.push_str(&format!("。另有 {} 处空间风险", warnings.len() - 1));
+    }
+    text.push('。');
+    Some(text)
+}
+#[cfg(test)]
+mod diagnosis_tests {
+    #[test]
+    fn advice_is_local_and_specific() {
+        use super::{Recovery, failure, recovery};
+        assert_eq!(recovery("forbidden"), Recovery::Replace);
+        assert_eq!(recovery("proxy"), Recovery::Network);
+        assert_eq!(recovery("permission"), Recovery::Directory);
+        assert!(failure("exhausted:server").contains("服务器"));
+        assert!(!failure("opaque?token=secret").contains("secret"));
+    }
+}

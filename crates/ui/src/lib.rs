@@ -136,6 +136,7 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                 let mut action = Action::Show;
                 let mut failed = controller.settings_failed();
                 let mut release = controller.release();
+                let mut space=controller.space_warnings();
                 let mut last_sample = std::time::Instant::now();
                 let mut last_ui_tick = last_sample;
                 loop {
@@ -228,8 +229,10 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                         last_ui_tick = now;
                         cx.update(|cx| {
                             let status = controller.release();
+                            let latest_space=controller.space_warnings();
                             let changed =
-                                failed != controller.settings_failed() || status != release;
+                                failed != controller.settings_failed() || status != release || latest_space != space;
+                            space=latest_space;
                             release = status;
                             failed = controller.settings_failed();
                             if let Some((handle, shell)) = &current {

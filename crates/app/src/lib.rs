@@ -13,6 +13,7 @@ use rainfall_engine::scheduler::{self, Event, Handle, Spec, TaskRecord, TaskStor
 pub use rainfall_engine::scheduler::{
     Fault, LocalFile, Priority, RouteOverride, RouteTrace, RouteTransport, Segment, TaskState,
 };
+pub use rainfall_engine::space::Warning as SpaceWarning;
 pub use rainfall_engine::transfer::routing::{
     BUILTIN_DIRECT_MIRRORS, BUILTIN_PROXY_GITHUB, BUILTIN_PROXY_HUGGINGFACE, MirrorKind,
     MirrorRule, NetworkPolicy, ProxyMode, SplitMode, format_rule_list, parse_rule_list,
@@ -132,6 +133,10 @@ pub struct Controller {
     portable: bool,
 }
 impl Controller {
+    /// 读取最近一轮全队列快照，窗口关闭或过滤时仍由引擎继续监测。
+    pub fn space_warnings(&self) -> std::sync::Arc<Vec<SpaceWarning>> {
+        self.handle.space_warnings()
+    }
     pub fn set_rate(&self, id: Option<i64>, rate: i64) -> Result<(), Fault> {
         self.handle.set_rate(id, rate)
     }

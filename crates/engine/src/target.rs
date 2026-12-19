@@ -58,9 +58,17 @@ fn options() -> OpenOptions {
     options
 }
 
+/// 容量预警与单任务硬性预检共用 5% 安全余量，乘法提升至宽整数。
+pub(crate) fn insufficient(free: i64, required: i64) -> bool {
+    i128::from(free) * 100 < i128::from(required) * 105
+}
+
 fn preflight(directory: &Path, remaining: Option<i64>) -> Result<(), TargetError> {
     if let Some(n) = remaining
-        && (fs2::available_space(directory)? as i128) * 100 < i128::from(n) * 105
+        && insufficient(
+            i64::try_from(fs2::available_space(directory)?).unwrap_or(i64::MAX),
+            n,
+        )
     {
         return Err(TargetError::NoSpace);
     }

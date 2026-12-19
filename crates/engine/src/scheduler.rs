@@ -90,6 +90,10 @@ fn replace_source(t: &mut TaskRecord, mut url: reqwest::Url) {
         .validator
         .as_deref()
         .is_some_and(|tag| tag.starts_with('"') && tag.ends_with('"'));
+    if t.path.is_none() {
+        // 尚未占位的任务可能保留上一次空间预检的长度，新地址必须重新估计。
+        t.segments = SegmentMap::unknown();
+    }
     t.url = url.to_string();
     t.route = None;
     if t.path.is_some() && strong && same_object_path {
@@ -130,6 +134,7 @@ pub enum Event {
 
 #[derive(Clone)]
 pub struct Handle {
+    space: watch::Receiver<Arc<Vec<crate::space::Warning>>>,
     commands: mpsc::Sender<Command>,
     pause: mpsc::Sender<i64>,
     quit: watch::Sender<bool>,
@@ -143,6 +148,9 @@ fn send<T>(tx: &mpsc::Sender<T>, cmd: T) -> Result<(), Fault> {
 }
 
 impl Handle {
+    pub fn space_warnings(&self) -> Arc<Vec<crate::space::Warning>> {
+        self.space.borrow().clone()
+    }
     pub fn create(&self, spec: Spec) -> Result<(), Fault> {
         self.create_with_route(spec, Priority::Normal, RouteOverride::Auto)
     }
@@ -218,6 +226,7 @@ impl Handle {
 }
 
 pub struct Inbox {
+    space: watch::Sender<Arc<Vec<crate::space::Warning>>>,
     commands: mpsc::Receiver<Command>,
     pause: mpsc::Receiver<i64>,
     quit: watch::Receiver<bool>,
@@ -225,17 +234,20 @@ pub struct Inbox {
 }
 
 pub fn channels() -> (Handle, Inbox, mpsc::UnboundedReceiver<Event>) {
+    let (space_tx, space) = watch::channel(Arc::default());
     let (commands, rx) = mpsc::channel(64);
     let (pause, control) = mpsc::channel(32);
     let (quit, shutdown) = watch::channel(false);
     let (events, out) = mpsc::unbounded_channel();
     (
         Handle {
+            space,
             commands,
             pause,
             quit,
         },
         Inbox {
+            space: space_tx,
             commands: rx,
             pause: control,
             quit: shutdown,
@@ -290,7 +302,7 @@ enum Fact {
     Ready(Box<(TaskRecord, File, Prepared)>),
     Drained(TransferReport),
     Transfer(TransferError),
-    Failed(&'static str),
+    Failed(&'static str, Option<SegmentMap>),
     Interrupted,
 }
 
@@ -787,7 +799,16 @@ impl<S: TaskStore> Scheduler<S> {
                 }
             }
             Fact::Transfer(e) => transfer = Some(e),
-            Fact::Failed(code) => error = Some(code),
+            Fact::Failed(code, estimate) => {
+                // 仅接收新任务的零进度计划，恢复失败时绝不替换旧断点。
+                if let Some(plan) = estimate
+                    && t.path.is_none()
+                    && plan.downloaded() == 0
+                {
+                    t.segments = plan;
+                }
+                error = Some(code);
+            }
             Fact::Interrupted => {}
         }
         if let Some(code) = error {
@@ -877,6 +898,7 @@ impl<S: TaskStore> Scheduler<S> {
 
     async fn drive(&mut self) -> Result<(), Fault> {
         let mut scans = JoinSet::new();
+        let mut capacity = JoinSet::new();
         let mut scan = time::interval(Duration::from_secs(3));
         scan.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
         let mut tick = time::interval(Duration::from_millis(100));
@@ -909,7 +931,23 @@ impl<S: TaskStore> Scheduler<S> {
                     self.observe(flush)?;
                     if flush{saved=time::Instant::now();}
                 }
-                _=scan.tick(),if !closing && scans.is_empty()=>self.inspect_files(&mut scans),
+                _=scan.tick(),if !closing=>{
+                    if scans.is_empty(){self.inspect_files(&mut scans);}
+                    // 单独限制为一次在途查询，慢盘不能拖住暂停、检查点或本地身份复核。
+                    if capacity.is_empty(){
+                        let rows:Vec<_>=self.tasks.values().filter(|t|crate::space::included(t)).cloned().collect();
+                        if rows.is_empty(){
+                            if !self.inbox.space.borrow().is_empty(){self.inbox.space.send_replace(Arc::default());}
+                        }else{
+                            capacity.spawn_blocking(move ||crate::space::scan(rows));
+                        }
+                    }
+                }
+                Some(result)=capacity.join_next(),if !capacity.is_empty()=>{
+                    if let Ok(warnings)=result{
+                        self.inbox.space.send_replace(Arc::new(warnings));
+                    }
+                }
                 Some(Ok(changes)) = scans.join_next(), if !scans.is_empty() => {
                     for (id, generation, sequence, status) in changes {
                         if let Some(t) = self.tasks.get_mut(&id)
@@ -962,6 +1000,7 @@ async fn prepare(
         _=stop=>return Fact::Interrupted,
         result=client.prepare(&mut t,limit)=>match result{Ok(response)=>response,Err(e)=>return Fact::Transfer(e)},
     };
+    let estimate = t.path.is_none().then(|| t.segments.clone());
     match task::spawn_blocking(move || {
         let file = if t.path.is_some() {
             target::reopen(&t)
@@ -976,15 +1015,15 @@ async fn prepare(
     .await
     {
         Ok(Ok((task, file))) => Fact::Ready(Box::new((task, file, response))),
-        Ok(Err(TargetError::Changed)) => Fact::Failed("changed"),
-        Ok(Err(TargetError::NoSpace)) => Fact::Failed("space"),
+        Ok(Err(TargetError::Changed)) => Fact::Failed("changed", estimate),
+        Ok(Err(TargetError::NoSpace)) => Fact::Failed("space", estimate),
         Ok(Err(TargetError::Io(e))) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            Fact::Failed("permission")
+            Fact::Failed("permission", estimate)
         }
         Ok(Err(TargetError::Io(e))) if e.kind() == std::io::ErrorKind::StorageFull => {
-            Fact::Failed("space")
+            Fact::Failed("space", estimate)
         }
-        _ => Fact::Failed("disk"),
+        _ => Fact::Failed("disk", estimate),
     }
 }
 

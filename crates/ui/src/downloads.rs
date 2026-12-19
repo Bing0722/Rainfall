@@ -745,6 +745,16 @@ impl Shell {
             .pb_3()
             .gap_3()
             .when(show, |view| view.child(self.render_hero_band(&q, w, cx)))
+            .when_some(
+                t::space_warning(&self.controller.space_warnings()),
+                |v, message| {
+                    v.child(kit::StatusBanner::new(
+                        kit::Tone::Warning,
+                        Glyph::CircleAlert,
+                        message,
+                    ))
+                },
+            )
             .when_some(selected.as_ref().and_then(t::diagnosis), |v, e| {
                 v.child(kit::StatusBanner::new(
                     kit::Tone::Danger,
