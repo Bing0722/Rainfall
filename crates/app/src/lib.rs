@@ -9,9 +9,9 @@ mod settings;
 pub mod updater;
 use TaskState::*;
 use directories::{BaseDirs, UserDirs};
-use rainfall_engine::scheduler::{self, Event, Handle, Priority, Spec, TaskRecord, TaskStore};
+use rainfall_engine::scheduler::{self, Event, Handle, Spec, TaskRecord, TaskStore};
 pub use rainfall_engine::scheduler::{
-    Fault, LocalFile, RouteOverride, RouteTrace, RouteTransport, Segment, TaskState,
+    Fault, LocalFile, Priority, RouteOverride, RouteTrace, RouteTransport, Segment, TaskState,
 };
 pub use rainfall_engine::transfer::routing::{
     BUILTIN_DIRECT_MIRRORS, BUILTIN_PROXY_GITHUB, BUILTIN_PROXY_HUGGINGFACE, MirrorKind,
@@ -169,6 +169,27 @@ impl Controller {
         immediate: bool,
         route_override: RouteOverride,
     ) -> Result<(), Fault> {
+        self.create_configured(
+            url,
+            directory,
+            name,
+            immediate,
+            route_override,
+            Priority::Normal,
+        )
+    }
+    pub fn set_priority(&self, id: i64, priority: Priority) -> Result<(), Fault> {
+        self.handle.set_priority(id, priority)
+    }
+    pub fn create_configured(
+        &self,
+        url: &str,
+        directory: &str,
+        name: &str,
+        immediate: bool,
+        route_override: RouteOverride,
+        priority: Priority,
+    ) -> Result<(), Fault> {
         let directory = if directory.trim().is_empty() {
             self.downloads()
         } else {
@@ -181,7 +202,7 @@ impl Controller {
                 directory,
                 immediate,
             },
-            Priority::Normal,
+            priority,
             route_override,
         )
     }
@@ -318,6 +339,9 @@ pub struct Row {
     speed: i64,
 }
 impl Row {
+    pub fn priority(&self) -> Priority {
+        self.record.priority
+    }
     pub fn rate_limit(&self) -> i64 {
         self.record.rate_limit
     }

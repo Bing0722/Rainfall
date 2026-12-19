@@ -484,3 +484,11 @@ pub const UPDATE_ERR_DISK: &str = "无法写入临时更新文件，请检查磁
 
 pub const TASK_RATE: &str = "任务限速（MB/s）";
 pub const TASK_RATES: [&str; 6] = ["不限", "1", "2", "5", "10", "20"];
+
+pub const PRIORITY: &str = "下载优先级";
+pub const PRIORITIES: [&str; 3] = ["低", "普通", "高"];
+pub const PRIORITY_VALUES: [rainfall_app::Priority; 3] = [
+    rainfall_app::Priority::Low,
+    rainfall_app::Priority::Normal,
+    rainfall_app::Priority::High,
+];

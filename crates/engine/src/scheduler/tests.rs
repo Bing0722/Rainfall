@@ -491,3 +491,24 @@ async fn delete_rechecks_identity_and_retains_failed_records() {
     job.await.unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
+
+#[tokio::test]
+async fn priority_change_preserves_paused_checkpoint() {
+    let (handle, inbox, mut events) = channels();
+    let job = tokio::spawn(inbox.run(Ok(Store::default())));
+    handle.create(spec()).unwrap();
+    assert!(matches!(events.recv().await, Some(Event::Loaded(_))));
+    let Some(Event::Created(t)) = events.recv().await else {
+        panic!()
+    };
+    handle.set_priority(t.id, Priority::High).unwrap();
+    let Some(Event::Changed(new)) = events.recv().await else {
+        panic!()
+    };
+    assert_eq!(
+        (new.priority, new.state, new.created_at, new.segments),
+        (Priority::High, Paused, t.created_at, t.segments)
+    );
+    handle.shutdown();
+    job.await.unwrap();
+}

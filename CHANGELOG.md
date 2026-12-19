@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [0.6.91] - 2026-12-20
+
+- feat(ui): 支持新建及调整任务优先级
+
+变更文件：新增 0、修改 12、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/lib.rs`
+- 修改 `crates/engine/src/scheduler.rs`
+- 修改 `crates/engine/src/scheduler/tests.rs`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/draft.rs`
+- 修改 `crates/ui/src/inspector.rs`
+- 修改 `"docs/05-\347\225\214\351\235\242\350\256\276\350\256\241.md"`
+- 修改 `"docs/07-\350\256\276\350\256\241\345\206\263\347\255\226.md"`
+
 ## [0.6.90] - 2026-12-20
 
 - feat(ui): 支持持久化单任务限速

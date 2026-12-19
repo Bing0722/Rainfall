@@ -536,6 +536,38 @@ impl Shell {
                                 )
                                 .when(avail.configure, |section| {
                                     section.child(
+                                        h_flex()
+                                            .justify_between()
+                                            .text_xs()
+                                            .child(t::PRIORITY)
+                                            .child(
+                                                TabBar::new(("task-priority", id as u64))
+                                                    .segmented()
+                                                    .small()
+                                                    .children(t::PRIORITIES)
+                                                    .selected_index(
+                                                        t::PRIORITY_VALUES
+                                                            .iter()
+                                                            .position(|p| *p == row.priority())
+                                                            .unwrap_or(1),
+                                                    )
+                                                    .on_click(cx.listener(
+                                                        move |this, ix: &usize, _, cx| {
+                                                            this.fault = this
+                                                                .controller
+                                                                .set_priority(
+                                                                    id,
+                                                                    t::PRIORITY_VALUES[*ix],
+                                                                )
+                                                                .err();
+                                                            cx.notify()
+                                                        },
+                                                    )),
+                                            ),
+                                    )
+                                })
+                                .when(avail.configure, |section| {
+                                    section.child(
                                         v_flex().gap_1().text_xs().child(t::TASK_RATE).child(
                                             TabBar::new(("task-rate", id as u64))
                                                 .segmented()

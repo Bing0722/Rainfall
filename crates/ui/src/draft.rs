@@ -6,6 +6,7 @@ use std::{cell::Cell, rc::Rc};
 pub(super) struct Draft {
     url: Entity<InputState>,
     controller: Controller,
+    priority: Rc<Cell<usize>>,
     immediate: Rc<Cell<bool>>,
     route_override: Rc<Cell<RouteOverride>>,
     pending: Rc<Cell<bool>>,
@@ -24,6 +25,7 @@ impl Draft {
             directory: input(t::DEFAULT_DIR),
             name: input(t::AUTO_NAME),
             controller,
+            priority: Rc::new(Cell::new(1)),
             immediate: Rc::new(Cell::new(true)),
             route_override: Rc::new(Cell::new(RouteOverride::Auto)),
             pending: Rc::default(),
@@ -54,6 +56,7 @@ impl Draft {
         self.error.set(fault);
         if fault.is_none() {
             w.close_dialog(cx);
+            self.priority.set(1);
             self.route_override.set(RouteOverride::Auto);
             for input in [&self.url, &self.name, &self.directory] {
                 input.update(cx, |s, cx| s.set_value("", w, cx));
@@ -66,12 +69,13 @@ impl Draft {
         if self.pending.replace(true) {
             return;
         }
-        let result = self.controller.create_with_route(
+        let result = self.controller.create_configured(
             &self.url.read(cx).value(),
             &self.directory.read(cx).value(),
             &self.name.read(cx).value(),
             self.immediate.get(),
             self.route_override.get(),
+            t::PRIORITY_VALUES[self.priority.get()],
         );
         if let Err(e) = result {
             self.pending.set(false);
@@ -118,6 +122,7 @@ impl Draft {
             let url = fields.url.read(cx).value();
             let pending = fields.pending.get();
             let submit = fields.clone();
+            let priority = fields.priority.clone();
             let immediate = fields.immediate.clone();
             let route_cell = fields.route_override.clone();
             let route_mode = route_cell.get();
@@ -210,6 +215,25 @@ impl Draft {
                                     .child(t::ROUTE_PREVIEW_EMPTY)
                                     .into_any_element()
                             }),
+                    )
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .text_xs()
+                            .child(t::PRIORITY)
+                            .child(
+                                TabBar::new("draft-priority")
+                                    .segmented()
+                                    .small()
+                                    .children(t::PRIORITIES)
+                                    .selected_index(priority.get())
+                                    .on_click(move |ix: &usize, w, _| {
+                                        if !pending {
+                                            priority.set(*ix);
+                                            w.refresh()
+                                        }
+                                    }),
+                            ),
                     )
                     .child(
                         Checkbox::new("immediate")

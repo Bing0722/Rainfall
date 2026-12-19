@@ -77,6 +77,7 @@ impl Spec {
 
 #[derive(Debug)]
 enum Command {
+    Priority(i64, Priority),
     Create(Spec, Priority, RouteOverride),
     Remove(i64, Option<i64>),
     Parallel(u8),
@@ -140,6 +141,9 @@ impl Handle {
     }
     pub fn set_route_override(&self, id: i64, route_override: RouteOverride) -> Result<(), Fault> {
         send(&self.commands, Command::Route(id, route_override))
+    }
+    pub fn set_priority(&self, id: i64, priority: Priority) -> Result<(), Fault> {
+        send(&self.commands, Command::Priority(id, priority))
     }
     pub fn set_rate(&self, id: Option<i64>, rate: i64) -> Result<(), Fault> {
         if rate < 0 {
@@ -437,6 +441,17 @@ impl<S: TaskStore> Scheduler<S> {
     async fn command(&mut self, cmd: Command) -> Result<(), Fault> {
         match cmd {
             Command::Remove(id, generation) => self.remove(id, generation).await,
+            Command::Priority(id, priority) => {
+                // 只更新队列排序依据，不中断活动连接或重置退避时间。
+                if let Some(mut t) = self.tasks.get(&id).cloned()
+                    && t.state != Completed
+                    && t.priority != priority
+                {
+                    t.priority = priority;
+                    self.commit(t, false)?;
+                }
+                Ok(())
+            }
             Command::Rate(id, rate) => {
                 if let Some(key) = id {
                     let Some(mut t) = self.tasks.get(&key).cloned() else {
