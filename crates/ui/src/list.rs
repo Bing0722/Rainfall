@@ -88,6 +88,48 @@ pub(super) struct QueueSummary {
     pub unknown_tasks: usize,
 }
 
+/// 按创建时间汇总任务库快照。状态分母不包括仍在等待、重试或已取消的任务。
+#[derive(Default)]
+pub(super) struct Outcomes {
+    pub total: usize,
+    pub completed: usize,
+    pub failed: usize,
+    pub bytes: i64,
+}
+impl Outcomes {
+    fn add(&mut self, state: TaskState, bytes: i64) {
+        self.total += 1;
+        match state {
+            TaskState::Completed => {
+                self.completed += 1;
+                self.bytes = self.bytes.saturating_add(bytes);
+            }
+            TaskState::Failed => self.failed += 1,
+            _ => {}
+        }
+    }
+    pub fn success(&self) -> Option<f64> {
+        let attempts = self.completed + self.failed;
+        (attempts > 0).then(|| self.completed as f64 * 100. / attempts as f64)
+    }
+}
+
+pub(super) fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+pub(super) fn period_start(index: usize, now: i64) -> i64 {
+    match index {
+        1 => now - 86_400_000,
+        2 => now - 7 * 86_400_000,
+        3 => now - 30 * 86_400_000,
+        _ => i64::MIN,
+    }
+}
+
 /// Stable domain IDs decouple selection and updates from virtual row coordinates.
 #[derive(Default)]
 pub struct TaskList {
@@ -257,6 +299,14 @@ impl TaskList {
         self.rebuild();
     }
 
+    pub(super) fn outcomes(&self, period: usize) -> Outcomes {
+        let start = period_start(period, now_ms());
+        let mut summary = Outcomes::default();
+        for row in self.rows.values().filter(|row| row.created_at() >= start) {
+            summary.add(row.state(), row.downloaded());
+        }
+        summary
+    }
     pub(super) fn queue_summary(&self) -> QueueSummary {
         let mut s = QueueSummary::default();
         for row in self.rows.values() {
@@ -377,6 +427,21 @@ mod tests {
         assert!(list.marked.contains(&91));
         list.mark_all(false);
         assert!(list.marked.is_empty());
+    }
+    #[test]
+    fn outcomes_exclude_pending_and_count_empty_files() {
+        let mut data = super::Outcomes::default();
+        use super::TaskState::*;
+        data.add(WaitingRetry, 123);
+        assert_eq!(data.success(), None);
+        data.add(Completed, 0);
+        data.add(Failed, 500);
+        assert_eq!(data.success(), Some(50.));
+        assert_eq!(data.bytes, 0);
+        data.add(Completed, i64::MAX);
+        data.add(Completed, 123);
+        assert_eq!(data.bytes, i64::MAX);
+        assert_eq!(super::period_start(2, 7 * 86_400_000), 0);
     }
     #[test]
     fn large_byte_counts() {

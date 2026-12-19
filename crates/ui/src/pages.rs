@@ -26,6 +26,7 @@ pub(super) struct Pages {
     overview: usize,
     pub(super) toast_placement: usize,
     range: usize,
+    outcome_period: usize,
     section: usize,
     peak_velocity: bool,
 }
@@ -734,6 +735,71 @@ impl Shell {
         let narrow = w.viewport_size().width < px(960.);
         let list_ref = &self.table.read(cx).delegate().list;
         let q = list_ref.queue_summary();
+        let outcomes = list_ref.outcomes(self.pages.outcome_period);
+        let values = [
+            outcomes.total.to_string(),
+            outcomes.completed.to_string(),
+            outcomes.failed.to_string(),
+            outcomes
+                .success()
+                .map(|p| format!("{p:.1}%"))
+                .unwrap_or_else(|| t::UNKNOWN.into()),
+            list::bytes(outcomes.bytes),
+            outcomes
+                .bytes
+                .checked_div(outcomes.completed as i64)
+                .map(list::bytes)
+                .unwrap_or_else(|| t::UNKNOWN.into()),
+        ];
+        let summary =
+            hero::whisper_card(cx)
+                .flex_none()
+                .px_4()
+                .py_3()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .gap_2()
+                        .text_xs()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(t::OUTCOMES))
+                        .when(!narrow, |bar| {
+                            bar.child(div().text_color(muted).child(t::OUTCOME_HELP))
+                        })
+                        .child(
+                            TabBar::new("outcome-period")
+                                .segmented()
+                                .small()
+                                .children(t::PERIODS)
+                                .selected_index(self.pages.outcome_period)
+                                .on_click(cx.listener(|this, i: &usize, _, cx| {
+                                    this.pages.outcome_period = *i;
+                                    cx.notify()
+                                })),
+                        ),
+                )
+                .child(
+                    h_flex().w_full().gap_2().children(
+                        t::OUTCOME_LABELS
+                            .into_iter()
+                            .zip(values)
+                            .map(|(label, value)| {
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_1()
+                                    .child(div().text_xs().text_color(muted).child(label))
+                                    .child(
+                                        div()
+                                            .font_family(display_family.clone())
+                                            .text_lg()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .truncate()
+                                            .child(value),
+                                    )
+                            }),
+                    ),
+                );
         let active_segs = list_ref.active_segment_count();
         let top_rows = list_ref.top_transfers(5);
         let max_top = top_rows.first().map(|r| r.downloaded().max(1)).unwrap_or(1);
@@ -947,6 +1013,7 @@ impl Shell {
                         )
                     }),
             )
+            .child(summary)
             .child(
                 // Band 3: Concurrency & Top Transfers Attribution
                 if narrow {

@@ -400,6 +400,17 @@ pub const SEG_IDLE: &str = "待传输";
 pub const PEAK: &str = "峰值速度";
 pub const AVERAGE: &str = "平均速度";
 pub const VOLUME: &str = "区间下载量";
+pub const OUTCOMES: &str = "任务结果 · 按创建时间";
+pub const PERIODS: [&str; 4] = ["全部", "近 24 小时", "近 7 天", "近 30 天"];
+pub const OUTCOME_LABELS: [&str; 6] = [
+    "保留任务",
+    "已完成",
+    "失败",
+    "成功率",
+    "完成文件总量",
+    "平均文件大小",
+];
+pub const OUTCOME_HELP: &str = "成功率只统计已完成和失败的任务";
 pub const NETWORK: &str = "下载流量";
 pub const RECENT: &str = "近 60 秒";
 pub const NOW: &str = "现在";
