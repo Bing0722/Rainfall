@@ -110,6 +110,8 @@ impl Fields {
                 | "tasks"
                 | "schema"
                 | "line"
+                | "thread_id"
+                | "source_id"
                 | "os_code"
                 | "dropped"
                 | "lite"
@@ -245,10 +247,29 @@ pub fn init(base: Option<&Path>) -> Option<Guard> {
         tracing_subscriber::registry().with(diagnostics(output)),
     )
     .ok()?;
+    install_panic_hook();
     pair.map(|(w, worker)| Guard {
         counter: w.error_counter(),
         _worker: worker,
     })
+}
+
+/// 不记录 panic 载荷、线程名称或构建机绝对路径，保留原有异常处理。
+fn install_panic_hook() {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    fn identifier(value: impl Hash) -> u64 {
+        let mut hash = DefaultHasher::new();
+        value.hash(&mut hash);
+        hash.finish()
+    }
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let line = info.location().map(|location| location.line());
+        let source_id = info.location().map(|location| identifier(location.file()));
+        let thread_id = identifier(std::thread::current().id());
+        tracing::error!(name:"panic",target:"app.crash",thread_id,source_id,line);
+        previous(info);
+    }));
 }
 
 #[cfg(test)]

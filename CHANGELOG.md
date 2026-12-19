@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [0.6.89] - 2026-12-19
+
+- feat(app): 记录脱敏异常退出诊断
+
+变更文件：新增 1、修改 6、删除 0
+
+- 新增 `crates/app/tests/diagnostics.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/logging.rs`
+- 修改 `"docs/02-\346\200\273\344\275\223\346\236\266\346\236\204.md"`
+
 ## [0.6.88] - 2026-12-19
 
 - feat(storage): 记录任务库操作结果
