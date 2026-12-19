@@ -54,6 +54,15 @@ pub enum TransferError {
 }
 
 impl TransferError {
+    /// 诊断仅提取响应码，不暴露底层请求地址。
+    pub(crate) fn status_code(&self) -> Option<u16> {
+        match self {
+            Self::Status(code) => Some(code.as_u16()),
+            Self::Throttled(_) => Some(429),
+            _ => None,
+        }
+    }
+
     pub(crate) fn transient(&self) -> bool {
         match self {
             Self::Incomplete | Self::Timeout | Self::Gaps(_) | Self::Throttled(_) => true,

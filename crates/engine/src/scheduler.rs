@@ -662,6 +662,7 @@ impl<S: TaskStore> Scheduler<S> {
                 t.segments = info.segments;
                 t.validator = info.validator;
                 t.route = info.route;
+                tracing::info!(name:"probe_completed",target:"app.probe",task_id=id,generation=t.generation,bytes=t.segments.total(),segments=t.segments.rows().len(),resumable=t.validator.is_some());
                 if !stopping {
                     let count = t.segments.rows().len();
                     let checkpoint = t.clone();
@@ -717,10 +718,25 @@ impl<S: TaskStore> Scheduler<S> {
             Fact::Failed(code) => error = Some(code),
             Fact::Interrupted => {}
         }
+        if let Some(code) = error {
+            tracing::error!(name:"target_failed",target:"app.engine.disk",task_id=id,generation=t.generation,reason=code);
+        }
         if let Some(e) = transfer
             && error.is_none()
         {
             error = Some(reason(&e));
+            match &e {
+                TransferError::Write(_) => {
+                    tracing::error!(name:"write_failed",target:"app.engine.disk",task_id=id,generation=t.generation,reason=reason(&e))
+                }
+                TransferError::Restart => {
+                    tracing::warn!(name:"restart_required",target:"app.engine.resume",task_id=id,generation=t.generation)
+                }
+                _ => {
+                    let status = e.status_code();
+                    tracing::warn!(name:"transfer_failed",target:"app.engine.net",task_id=id,generation=t.generation,reason=reason(&e),status);
+                }
+            }
             if !stopping && e.transient() && !requires_restart(&t) {
                 match self.budgets.entry(id).or_default().delay(
                     &e,

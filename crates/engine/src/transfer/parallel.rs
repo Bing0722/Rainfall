@@ -47,6 +47,7 @@ impl HttpClient {
             {
                 return Err(TransferError::Restart);
             }
+            tracing::info!(name:"resume_validated",target:"app.engine.resume",task_id=t.id,generation=t.generation,bytes=t.segments.downloaded());
             let existing_mirror = t.route.as_ref().and_then(|r| r.mirror_name.clone());
             let existing_fallback = t.route.as_ref().is_some_and(|r| r.mirror_fallback);
             let candidate = routing::RouteCandidate {
@@ -93,11 +94,8 @@ impl HttpClient {
             {
                 Ok(ready) => return Ok(ready),
                 Err(err) if is_mirror && can_fallback_mirror(&err) => {
-                    eprintln!(
-                        "app.probe id={} mirror={} fallback=true err={err}",
-                        t.id,
-                        candidate.mirror_name.as_deref().unwrap_or_default()
-                    );
+                    // 镜像名可由用户填写，原始错误也可能含签名地址。
+                    tracing::warn!(name:"mirror_fallback",target:"app.probe",task_id=t.id,generation=t.generation);
                     mirror_fallback = true;
                     last_error = err;
                 }
@@ -282,6 +280,7 @@ impl HttpClient {
         let token = task.validator.as_deref().ok_or(TransferError::Restart)?;
         let total = task.segments.total().ok_or(TransferError::Restart)?;
         let end = row.end.ok_or(TransferError::Restart)?;
+        tracing::debug!(name:"segment_started",target:"app.engine.net",task_id=task.id,generation=task.generation,segment=index);
         let mut offset = row.committed_offset;
 
         let source = task.active_source_url();
@@ -332,7 +331,12 @@ impl HttpClient {
                 Ok(())
             }
             .await;
-            let Err(error) = result else { return Ok(()) };
+            let Err(error) = result else {
+                tracing::debug!(name:"segment_completed",target:"app.engine.net",task_id=task.id,generation=task.generation,segment=index);
+                return Ok(());
+            };
+            let status = error.status_code();
+            tracing::warn!(name:"segment_interrupted",target:"app.engine.net",task_id=task.id,generation=task.generation,segment=index,status);
             if offset >= end {
                 return Err(error);
             }
@@ -343,6 +347,7 @@ impl HttpClient {
                 if reprobed {
                     return Err(TransferError::Restart);
                 }
+                tracing::info!(name:"range_reprobe",target:"app.engine.resume",task_id=task.id,generation=task.generation,segment=index);
                 reprobed = true;
                 let p = self
                     .probe_routed(source, task.route_override)
