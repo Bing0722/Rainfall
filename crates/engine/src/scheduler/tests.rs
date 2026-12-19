@@ -183,7 +183,7 @@ async fn backoff_releases_slot_and_stops_at_budget() {
                 if t.id == 2 {
                     assert_eq!(t.error.as_deref(), Some("proxy"))
                 } else {
-                    assert_eq!(t.error.as_deref(), Some("exhausted"));
+                    assert_eq!(t.error.as_deref(), Some("exhausted:server"));
                     assert_eq!(t.retries, 1);
                     break;
                 }
@@ -410,7 +410,7 @@ async fn retry_now_requeues_without_resetting_budget() {
                 }
                 Failed => {
                     assert!(waited);
-                    assert_eq!(t.error.as_deref(), Some("exhausted"));
+                    assert_eq!(t.error.as_deref(), Some("exhausted:server"));
                     break;
                 }
                 _ => {}
@@ -540,4 +540,23 @@ fn replacement_does_not_transfer_trust_between_resources() {
     assert!(t.final_url.is_none());
     assert!(download_url("https://user:pass@example.org/").is_none());
     assert!(download_url("file:///a").is_none());
+}
+
+#[test]
+fn diagnosis_distinguishes_remote_failures() {
+    for (status, code) in [
+        (403, "forbidden"),
+        (404, "missing"),
+        (407, "proxy"),
+        (429, "throttled"),
+        (503, "server"),
+    ] {
+        assert_eq!(
+            reason(&TransferError::Status(
+                reqwest::StatusCode::from_u16(status).unwrap()
+            )),
+            code
+        );
+    }
+    assert_eq!(reason(&TransferError::Gaps(vec![1])), "incomplete");
 }

@@ -745,11 +745,11 @@ impl Shell {
             .pb_3()
             .gap_3()
             .when(show, |view| view.child(self.render_hero_band(&q, w, cx)))
-            .when_some(selected.as_ref().and_then(Row::error), |v, e| {
+            .when_some(selected.as_ref().and_then(t::diagnosis), |v, e| {
                 v.child(kit::StatusBanner::new(
                     kit::Tone::Danger,
                     Glyph::CircleAlert,
-                    t::failure(e),
+                    e,
                 ))
             })
             .when(

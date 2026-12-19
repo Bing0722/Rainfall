@@ -417,7 +417,7 @@ impl<S: TaskStore> Scheduler<S> {
         self.store.save(std::slice::from_ref(&t))?;
         // 只有持久化成功后才确认状态，尤其不能提前记录已暂停。
         if t.state == Failed {
-            tracing::error!(name:"task_failed",target:"app.engine.sched",task_id=t.id,generation=t.generation,sequence=t.sequence,reason=t.error.as_deref().unwrap_or("unknown"));
+            tracing::error!(name:"task_failed",target:"app.engine.sched",task_id=t.id,generation=t.generation,sequence=t.sequence,reason=t.error.as_deref().unwrap_or("unknown").rsplit(':').next().unwrap_or("unknown"));
         } else {
             tracing::info!(name:"task_committed",target:"app.engine.sched",task_id=t.id,generation=t.generation,sequence=t.sequence,created,state=format!("{:?}",t.state).as_str(),bytes=t.segments.downloaded());
         }
@@ -722,6 +722,7 @@ impl<S: TaskStore> Scheduler<S> {
         let removal = self.pending_removal.remove(&id);
         let stopping = t.state == Pausing;
         let mut error = None;
+        let mut retry_stop = None;
         let mut transfer = None;
         match fact {
             Fact::Ready(prepared) => {
@@ -825,13 +826,17 @@ impl<S: TaskStore> Scheduler<S> {
                     }
                     Err(cause) => {
                         tracing::warn!(name:"retry_stopped",target:"app.engine.sched",task_id=id,generation=t.generation,reason=cause);
-                        error = Some(cause)
+                        retry_stop = Some(cause)
                     }
                 }
             }
         }
         self.budgets.remove(&id);
-        t.error = error.map(str::to_owned);
+        // 将停止策略与最后的传输原因一起交给呈现层，避免重试耗尽掩盖故障。
+        t.error = error.map(|code| match retry_stop {
+            Some(stop) => format!("{stop}:{code}"),
+            None => code.to_owned(),
+        });
         transition(
             &mut t,
             if error.is_some() {
@@ -928,12 +933,20 @@ fn reason(error: &TransferError) -> &'static str {
         TransferError::Write(WriteError::NoSpace) => "space",
         TransferError::Write(_) => "disk",
         TransferError::Status(s) => match s.as_u16() {
-            401 | 403 => "auth",
+            401 => "auth",
+            403 => "forbidden",
+            429 => "throttled",
+            500..=599 => "server",
             404 | 410 => "missing",
             407 => "proxy",
             _ => "http",
         },
         TransferError::Timeout => "timeout",
+        TransferError::Throttled(_) => "throttled",
+        TransferError::TooManyRedirects | TransferError::InvalidUrl => "redirect",
+        TransferError::Gaps(_) | TransferError::Incomplete => "incomplete",
+        TransferError::InvalidResponse => "response",
+        TransferError::Network(e) if e.is_connect() => "connect",
         _ => "network",
     }
 }
@@ -965,6 +978,12 @@ async fn prepare(
         Ok(Ok((task, file))) => Fact::Ready(Box::new((task, file, response))),
         Ok(Err(TargetError::Changed)) => Fact::Failed("changed"),
         Ok(Err(TargetError::NoSpace)) => Fact::Failed("space"),
+        Ok(Err(TargetError::Io(e))) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            Fact::Failed("permission")
+        }
+        Ok(Err(TargetError::Io(e))) if e.kind() == std::io::ErrorKind::StorageFull => {
+            Fact::Failed("space")
+        }
         _ => Fact::Failed("disk"),
     }
 }

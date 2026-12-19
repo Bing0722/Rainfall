@@ -358,29 +358,70 @@ impl Shell {
                         .px_4()
                         .py_3()
                         .gap_3p5()
-                        .when_some(row.error(), |body, code| {
+                        .when_some(t::diagnosis(&row), |body, message| {
+                            let action = t::recovery(row.error().unwrap_or_default());
                             let banner = kit::StatusBanner::new(
                                 kit::Tone::Danger,
                                 Glyph::CircleAlert,
-                                t::failure(code),
+                                message,
                             );
-                            let banner =
-                                if avail.resume {
-                                    banner.action(
-                                        Button::new("inspector-recover")
-                                            .outline()
-                                            .small()
-                                            .h_7()
-                                            .px_2p5()
-                                            .icon(Icon::new(Glyph::Play).xsmall())
-                                            .label(avail.resume_label)
-                                            .on_click(cx.listener(|this, _, w, cx| {
+                            let banner = if avail.resume && action == t::Recovery::Replace {
+                                let target = row.clone();
+                                let controller = self.controller.clone();
+                                banner.action(
+                                    Button::new("diagnose-url")
+                                        .outline()
+                                        .small()
+                                        .label(t::REPLACE_URL)
+                                        .on_click(move |_, w, cx| {
+                                            open_replace_dialog(
+                                                controller.clone(),
+                                                target.clone(),
+                                                w,
+                                                cx,
+                                            )
+                                        }),
+                                )
+                            } else if avail.resume && action == t::Recovery::Network {
+                                banner.action(
+                                    Button::new("diagnose-network")
+                                        .outline()
+                                        .small()
+                                        .label(t::DIAG_NETWORK)
+                                        .on_click(cx.listener(|this, _, w, cx| {
+                                            this.pages.set_section(super::pages::SECTION_NETWORK);
+                                            this.navigate(2, w, cx)
+                                        })),
+                                )
+                            } else if avail.reveal && action == t::Recovery::Directory {
+                                let target = row.clone();
+                                banner.action(
+                                    Button::new("diagnose-dir")
+                                        .outline()
+                                        .small()
+                                        .label(t::REVEAL)
+                                        .on_click(move |_, _, cx| {
+                                            downloads::open(&target, true, cx)
+                                        }),
+                                )
+                            } else if avail.resume {
+                                banner.action(
+                                    Button::new("inspector-recover")
+                                        .outline()
+                                        .small()
+                                        .h_7()
+                                        .px_2p5()
+                                        .icon(Icon::new(Glyph::Play).xsmall())
+                                        .label(avail.resume_label)
+                                        .on_click(
+                                            cx.listener(|this, _, w, cx| {
                                                 this.command(false, w, cx)
-                                            })),
-                                    )
-                                } else {
-                                    banner
-                                };
+                                            }),
+                                        ),
+                                )
+                            } else {
+                                banner
+                            };
                             body.child(banner)
                         })
                         .when(
@@ -663,24 +704,30 @@ impl Shell {
                                         ),
                                 )
                                 .child(meta_row(t::SOURCE_URL, display_url, true, cx))
-                                .when(avail.resume, |section| {
-                                    let target = row.clone();
-                                    let controller = self.controller.clone();
-                                    section.child(
-                                        Button::new(("replace-url", id as u64))
-                                            .outline()
-                                            .small()
-                                            .label(t::REPLACE_URL)
-                                            .on_click(move |_, w, cx| {
-                                                open_replace_dialog(
-                                                    controller.clone(),
-                                                    target.clone(),
-                                                    w,
-                                                    cx,
-                                                );
-                                            }),
-                                    )
-                                })
+                                .when(
+                                    avail.resume
+                                        && !row.error().is_some_and(|e| {
+                                            t::recovery(e) == t::Recovery::Replace
+                                        }),
+                                    |section| {
+                                        let target = row.clone();
+                                        let controller = self.controller.clone();
+                                        section.child(
+                                            Button::new(("replace-url", id as u64))
+                                                .outline()
+                                                .small()
+                                                .label(t::REPLACE_URL)
+                                                .on_click(move |_, w, cx| {
+                                                    open_replace_dialog(
+                                                        controller.clone(),
+                                                        target.clone(),
+                                                        w,
+                                                        cx,
+                                                    );
+                                                }),
+                                        )
+                                    },
+                                )
                                 .when(avail.open, |section| {
                                     let target = row.clone();
                                     section.child(

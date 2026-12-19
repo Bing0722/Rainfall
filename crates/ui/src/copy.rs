@@ -300,18 +300,84 @@ pub fn state(state: TaskState) -> &'static str {
         Canceled => "已取消",
     }
 }
-pub fn failure(code: &str) -> &'static str {
-    match code {
+pub const DIAG_NETWORK: &str = "网络设置";
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Recovery {
+    Replace,
+    Network,
+    Directory,
+    Retry,
+}
+
+/// 仅解释已知分类，未知错误和旧记录都不得将底层文本带到界面。
+pub fn recovery(code: &str) -> Recovery {
+    match code.rsplit(':').next().unwrap_or_default() {
+        "auth" | "forbidden" | "missing" | "redirect" | "response" => Recovery::Replace,
+        "proxy" | "connect" => Recovery::Network,
+        "space" | "disk" | "permission" => Recovery::Directory,
+        _ => Recovery::Retry,
+    }
+}
+
+pub fn failure(code: &str) -> String {
+    let (stop, reason) = code.split_once(':').unwrap_or(("", code));
+    let prefix = match stop {
+        "circuit" => "短时间内失败过多，已暂停重试。",
+        "segment" => "同一分段连续失败，已停止重试。",
+        "exhausted" => "自动重试次数已用完。",
+        _ => "",
+    };
+    let advice = match reason {
+        "forbidden" => "服务器拒绝访问，链接可能已过期。请获取新链接并替换。",
+        "redirect" => "链接无效或跳转次数过多，请替换为直接下载链接。",
+        "server" => "下载服务器暂时无法提供服务，请稍后重试。",
+        "throttled" => "服务器限制了请求频率，请等待后再试。",
+        "response" => "服务器返回的内容不符合下载要求，请更换直链。",
+        "incomplete" => "数据传输提前中断，请检查网络后重试。",
+        "connect" => "无法连接服务器，请检查网络与代理设置。",
+        "permission" => "保存位置拒绝写入，请检查目录权限。",
+        "circuit" | "segment" | "exhausted" => "自动重试已停止，请检查网络后重试。",
         "space" => "磁盘空间不足，请释放空间后重试。",
         "disk" => "无法写入文件，请检查保存目录和权限。",
         "changed" => "文件位置或内容已变化，请另建文件下载。",
         "restart" => "服务器无法续传此文件，请从头下载。",
-        "missing" => "文件不存在，请检查链接。",
-        "auth" => "服务器拒绝访问，请检查链接。",
+        "missing" => "服务器找不到此文件，请替换下载链接。",
+        "auth" => "服务器要求身份验证，请获取有访问权限的新链接。",
         "proxy" => "代理需要登录，请检查代理设置。",
         "http" => "服务器未返回预期内容，请稍后重试。",
         "timeout" => "连接超时，请检查网络后重试。",
         _ => "下载中断，请检查网络后重试。",
+    };
+    format!("{prefix}{advice}")
+}
+pub fn diagnosis(row: &rainfall_app::Row) -> Option<String> {
+    let code = row.error()?;
+    if row.can_retry_now() {
+        let cause = match code {
+            "server" => "服务器暂时不可用",
+            "throttled" => "服务器限制了请求频率",
+            "timeout" => "连接超时",
+            "incomplete" => "传输提前中断",
+            _ => "网络连接中断",
+        };
+        Some(format!(
+            "{cause}，正在等待第 {} 次自动重试。",
+            row.retries()
+        ))
+    } else {
+        Some(failure(code))
+    }
+}
+#[cfg(test)]
+mod diagnosis_tests {
+    #[test]
+    fn advice_is_local_and_specific() {
+        use super::{Recovery, failure, recovery};
+        assert_eq!(recovery("forbidden"), Recovery::Replace);
+        assert_eq!(recovery("proxy"), Recovery::Network);
+        assert_eq!(recovery("permission"), Recovery::Directory);
+        assert!(failure("exhausted:server").contains("服务器"));
+        assert!(!failure("opaque?token=secret").contains("secret"));
     }
 }
 pub const PARALLEL: &str = "同时下载任务数";
