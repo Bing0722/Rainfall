@@ -6,6 +6,22 @@
 
 ## [Unreleased]
 
+## [0.6.88] - 2026-12-19
+
+- feat(storage): 记录任务库操作结果
+
+变更文件：新增 0、修改 9、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/storage/Cargo.toml`
+- 修改 `crates/storage/src/lib.rs`
+- 修改 `"docs/02-\346\200\273\344\275\223\346\236\266\346\236\204.md"`
+- 修改 `src/lib.rs`
+- 修改 `tests/lite.rs`
+
 ## [0.6.87] - 2026-12-19
 
 - feat(engine): 追踪传输与续传异常

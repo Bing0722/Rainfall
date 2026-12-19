@@ -102,10 +102,15 @@ impl TaskRepository {
             // 按 AGENTS.md §4.4 规则 20：升级前先备份一致快照，再在同一事务内完成列追加与版本号递进。
             Self::backup_snapshot(&db, path, 1)?;
             Self::migrate_v1_to_v2(&mut db).map_err(StorageError::Migration)?;
+            tracing::info!(name:"migrated",target:"app.storage",schema=SCHEMA_VERSION);
         }
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;")?;
         let was_dirty = db.query_row("SELECT dirty FROM runtime WHERE id=1", [], |r| r.get(0))?;
         db.execute("UPDATE runtime SET dirty=1 WHERE id=1", [])?;
+        tracing::info!(name:"opened",target:"app.storage",schema=SCHEMA_VERSION);
+        if was_dirty {
+            tracing::warn!(name:"unclean_exit",target:"app.storage",schema=SCHEMA_VERSION);
+        }
         Ok(Self {
             db,
             _lock: lock,
