@@ -174,6 +174,20 @@ impl HttpClient {
     }
 }
 
+const MIB: i64 = 1024 * 1024;
+const INITIAL: i64 = 8 * MIB;
+
+/// 按实际写入吞吐估算下一窗口，避免高速链路频繁握手或慢速链路长期独占槽位。
+fn window_size(bytes: i64, elapsed: Duration) -> i64 {
+    let millis = elapsed.as_millis().max(1);
+    ((bytes as u128 * 4000 / millis).clamp(INITIAL as u128, (64 * MIB) as u128)) as i64
+}
+
+fn window_end(start: i64, end: i64, size: i64) -> i64 {
+    let next = start.saturating_add(size);
+    if end - next < 2 * MIB { end } else { next }
+}
+
 struct Pending {
     segment: usize,
     offset: i64,
@@ -203,22 +217,32 @@ impl Prepared {
             .segments
             .rows()
             .iter()
+            .copied()
             .enumerate()
-            .filter(|(_, s)| Some(s.committed_offset) != s.end);
+            .filter(|(_, s)| Some(s.committed_offset) != s.end)
+            .map(|(index, row)| (index, row, INITIAL))
+            .collect::<std::collections::VecDeque<_>>();
         let mut sequence = 0;
         let result = async {
             loop {
                 while readers.len() < limit {
-                    let Some((index, row)) = pending.next() else {
+                    let Some((index, mut row, size)) = pending.pop_front() else {
                         break;
                     };
                     let client = client.clone();
                     let task = task.clone();
                     let tx = tx.clone();
-                    let row = *row;
-
+                    let end=row.end.ok_or(TransferError::Restart)?;
+                    let next=window_end(row.committed_offset,end,size);
+                    let mut window=row;
+                    window.end=Some(next);
                     readers.spawn(async move {
-                        (index,client.read_segment(&task,index,row,tx).await)
+                        let started=std::time::Instant::now();
+                        let result=client.read_segment(&task,index,window,tx).await;
+                        let size=window_size(next-row.committed_offset,started.elapsed());
+                        // 仅成功收到整窗写入回执后，才允许同一持久段的后续请求入队。
+                        row.committed_offset=next;
+                        (index,result,row,size)
                     });
                 }
                 if readers.is_empty() {
@@ -228,10 +252,12 @@ impl Prepared {
                     biased;
                     _=&mut stop=>return Err(TransferError::Interrupted),
                     Some(done)=readers.join_next()=>{
-                        let (index,result)=done.map_err(|_|WriteError::Stopped)?;
+                        let (index,result,row,size)=done.map_err(|_|WriteError::Stopped)?;
                         if let Err(e)=result{
                             if !e.transient() || matches!(e,TransferError::Throttled(_)){return Err(e)}
                             gaps.push(index);
+                        } else if Some(row.committed_offset)!=row.end {
+                            pending.push_back((index,row,size));
                         }
                     },
                     Some(block)=rx.recv()=>{
@@ -368,5 +394,19 @@ impl HttpClient {
             }
             return Err(error);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scales_windows_without_splitting_tiny_tails() {
+        assert_eq!(window_size(INITIAL, Duration::ZERO), 64 * MIB);
+        assert_eq!(window_size(INITIAL, Duration::from_secs(2)), 16 * MIB);
+        assert_eq!(window_size(16 * MIB, Duration::from_secs(20)), INITIAL);
+        assert_eq!(window_end(0, 9 * MIB, INITIAL), 9 * MIB);
+        assert_eq!(window_end(0, 10 * MIB, INITIAL), INITIAL);
+        assert_eq!(window_end(i64::MAX - MIB, i64::MAX, INITIAL), i64::MAX);
     }
 }

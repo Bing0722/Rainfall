@@ -465,3 +465,40 @@ async fn compare(paced: bool) {
         assert!(four >= 850.0, "below 85% of 1 Gbit/s")
     }
 }
+
+#[tokio::test]
+async fn dynamic_windows_keep_two_checkpoint_rows() {
+    let (listener, spec) = setup("windows");
+    let server = thread::spawn(move || {
+        let bytes = source();
+        probe(&listener);
+        let mut requests = Vec::new();
+        for _ in 0..4 {
+            let (mut s, start, end) = range(&listener);
+            requests.push((start, end));
+            partial(&mut s, start, end);
+            s.write_all(&bytes[start..end]).unwrap();
+        }
+        requests.sort();
+        assert_eq!(
+            requests,
+            (0..4)
+                .map(|i| (i * PART, (i + 1) * PART))
+                .collect::<Vec<_>>()
+        );
+        bytes
+    });
+    let (handle, inbox, mut events) = channels();
+    let job = tokio::spawn(inbox.run_with_limit(Ok(Store::default()), 2));
+    handle.create(spec).unwrap();
+    loop {
+        let t = next(&mut events).await;
+        if t.state == Completed {
+            assert_eq!(t.segments.rows().len(), 2);
+            verify(t, server.join().unwrap());
+            break;
+        }
+    }
+    handle.shutdown();
+    job.await.unwrap();
+}
