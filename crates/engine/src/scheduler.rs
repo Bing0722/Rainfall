@@ -65,18 +65,48 @@ pub struct Spec {
 
 impl Spec {
     pub fn valid(&self) -> bool {
-        std::path::Path::new(&self.directory).is_absolute()
-            && reqwest::Url::parse(&self.url).is_ok_and(|url| {
-                matches!(url.scheme(), "http" | "https")
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.has_host()
-            })
+        std::path::Path::new(&self.directory).is_absolute() && download_url(&self.url).is_some()
+    }
+}
+
+fn download_url(raw: &str) -> Option<reqwest::Url> {
+    reqwest::Url::parse(raw).ok().filter(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.has_host()
+    })
+}
+
+/// 仅替换请求入口和预期目标，后续仍由 prepare 复核远端证据并重新打开本地文件。
+fn replace_source(t: &mut TaskRecord, mut url: reqwest::Url) {
+    url.set_fragment(None);
+    let same_object_path = t
+        .final_url
+        .as_deref()
+        .and_then(download_url)
+        .is_some_and(|old| old.origin() == url.origin() && old.path() == url.path());
+    let strong = t
+        .validator
+        .as_deref()
+        .is_some_and(|tag| tag.starts_with('"') && tag.ends_with('"'));
+    t.url = url.to_string();
+    t.route = None;
+    if t.path.is_some() && strong && same_object_path {
+        t.final_url = Some(t.url.clone());
+    } else {
+        // 跨资源的 ETag 即使字面相同也无权拼接。移除预期目标使普通继续命令失效。
+        t.final_url = None;
+        t.validator = None;
+    }
+    if t.error.as_deref() != Some("changed") {
+        t.error = None;
     }
 }
 
 #[derive(Debug)]
 enum Command {
+    ReplaceUrl(i64, (i64, i64), reqwest::Url),
     Priority(i64, Priority),
     Create(Spec, Priority, RouteOverride),
     Remove(i64, Option<i64>),
@@ -141,6 +171,10 @@ impl Handle {
     }
     pub fn set_route_override(&self, id: i64, route_override: RouteOverride) -> Result<(), Fault> {
         send(&self.commands, Command::Route(id, route_override))
+    }
+    pub fn replace_url(&self, id: i64, revision: (i64, i64), raw: &str) -> Result<(), Fault> {
+        let url = download_url(raw.trim()).ok_or(Fault::Invalid)?;
+        send(&self.commands, Command::ReplaceUrl(id, revision, url))
     }
     pub fn set_priority(&self, id: i64, priority: Priority) -> Result<(), Fault> {
         send(&self.commands, Command::Priority(id, priority))
@@ -441,6 +475,23 @@ impl<S: TaskStore> Scheduler<S> {
     async fn command(&mut self, cmd: Command) -> Result<(), Fault> {
         match cmd {
             Command::Remove(id, generation) => self.remove(id, generation).await,
+            Command::ReplaceUrl(id, revision, url) => {
+                let Some(mut t) = self
+                    .tasks
+                    .get(&id)
+                    .filter(|t| {
+                        matches!(t.state, Paused | Failed)
+                            && (t.generation, t.sequence) == revision
+                            && !self.active.contains_key(&id)
+                    })
+                    .cloned()
+                else {
+                    let _ = self.inbox.events.send(Event::Error(Fault::Invalid));
+                    return Ok(());
+                };
+                replace_source(&mut t, url);
+                self.commit(t, false)
+            }
             Command::Priority(id, priority) => {
                 // 只更新队列排序依据，不中断活动连接或重置退避时间。
                 if let Some(mut t) = self.tasks.get(&id).cloned()

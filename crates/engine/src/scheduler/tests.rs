@@ -512,3 +512,32 @@ async fn priority_change_preserves_paused_checkpoint() {
     handle.shutdown();
     job.await.unwrap();
 }
+
+#[test]
+fn replacement_does_not_transfer_trust_between_resources() {
+    let mut t = TaskRecord::queued(1, 0, spec().url, spec().directory, "a".into());
+    t.path = Some("a".into());
+    t.final_url = Some("https://example.org/file?old".into());
+    t.validator = Some("\"v1\"".into());
+    for raw in [
+        "https://other.org/file",
+        "https://example.org/other",
+        "http://example.org/file",
+    ] {
+        let mut candidate = t.clone();
+        replace_source(&mut candidate, download_url(raw).unwrap());
+        assert!(
+            candidate.final_url.is_none()
+                && candidate.validator.is_none()
+                && requires_restart(&candidate)
+        );
+    }
+    t.validator = Some("Wed, 21 Oct 2015 07:28:00 GMT".into());
+    replace_source(
+        &mut t,
+        download_url("https://example.org/file?new").unwrap(),
+    );
+    assert!(t.final_url.is_none());
+    assert!(download_url("https://user:pass@example.org/").is_none());
+    assert!(download_url("file:///a").is_none());
+}

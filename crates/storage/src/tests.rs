@@ -42,8 +42,11 @@ fn atomic_roundtrip_stale_rejection_and_dirty_exit() {
     });
     t.segments.acknowledge(0, 3).unwrap();
     db.save(&[t.clone()]).unwrap();
+    t.sequence += 1;
+    t.url = "https://example.org/new".into();
+    db.save(std::slice::from_ref(&t)).unwrap();
     let mut next = t.clone();
-    next.sequence = 1;
+    next.sequence += 1;
     next.segments.acknowledge(0, 4).unwrap();
     let mut stale = t.clone();
     stale.generation = 1;

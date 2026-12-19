@@ -185,7 +185,7 @@ impl TaskRepository {
                 .map_err(|_| StorageError::Invalid)?;
             let changed=tx.execute("INSERT INTO tasks(id,generation,sequence,state,created_at,updated_at,url,final_url,directory,name,path,identity,validator,total,error,priority,retries,route_override,route_info,rate_limit)
                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)
-                ON CONFLICT(id) DO UPDATE SET generation=?2,sequence=?3,state=?4,updated_at=?6,final_url=?8,name=?10,path=?11,identity=?12,validator=?13,total=?14,error=?15,priority=?16,retries=?17,route_override=?18,route_info=?19,rate_limit=?20
+                ON CONFLICT(id) DO UPDATE SET generation=?2,sequence=?3,state=?4,updated_at=?6,url=?7,final_url=?8,name=?10,path=?11,identity=?12,validator=?13,total=?14,error=?15,priority=?16,retries=?17,route_override=?18,route_info=?19,rate_limit=?20
                 WHERE (tasks.generation,tasks.sequence)<(?2,?3)",
                 params![t.id,t.generation,t.sequence,format!("{:?}",t.state),t.created_at,t.updated_at,t.url,t.final_url,t.directory,t.name,t.path,t.identity,t.validator,t.segments.total(),t.error,t.priority as i8,t.retries,i64::from(t.route_override.as_u8()),route_info,t.rate_limit])?;
             if changed != 1 {

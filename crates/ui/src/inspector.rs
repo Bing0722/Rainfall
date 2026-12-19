@@ -663,6 +663,24 @@ impl Shell {
                                         ),
                                 )
                                 .child(meta_row(t::SOURCE_URL, display_url, true, cx))
+                                .when(avail.resume, |section| {
+                                    let target = row.clone();
+                                    let controller = self.controller.clone();
+                                    section.child(
+                                        Button::new(("replace-url", id as u64))
+                                            .outline()
+                                            .small()
+                                            .label(t::REPLACE_URL)
+                                            .on_click(move |_, w, cx| {
+                                                open_replace_dialog(
+                                                    controller.clone(),
+                                                    target.clone(),
+                                                    w,
+                                                    cx,
+                                                );
+                                            }),
+                                    )
+                                })
                                 .when(avail.open, |section| {
                                     let target = row.clone();
                                     section.child(
@@ -812,6 +830,69 @@ impl Shell {
             )
             .into_any_element()
     }
+}
+
+fn open_replace_dialog(
+    controller: rainfall_app::Controller,
+    row: Row,
+    w: &mut Window,
+    cx: &mut App,
+) {
+    use gpui_kit::{AppContext as _, component::input::InputState};
+    use std::{cell::Cell, rc::Rc};
+    let input = cx.new(|cx| InputState::new(w, cx).placeholder("https://"));
+    let error = Rc::new(Cell::new(None));
+    let first = Cell::new(true);
+    w.open_dialog(cx, move |dialog, w, cx| {
+        if first.replace(false) {
+            input.focus_handle(cx).focus(w, cx);
+        }
+        let field = input.clone();
+        let target = row.clone();
+        let control = controller.clone();
+        let fault = error.clone();
+        kit::apply_overlay_surface(dialog.title(t::REPLACE_URL).w(w.rem_size() * 36.), cx)
+            .child(
+                v_flex()
+                    .gap_3()
+                    .child(div().truncate().child(row.name().to_owned()))
+                    .child(super::draft::field(t::NEW_URL, &input, false, cx))
+                    .child(div().text_sm().child(t::REPLACE_HELP))
+                    .when_some(error.get(), |v, e| {
+                        v.child(
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().danger)
+                                .child(t::fault(e)),
+                        )
+                    }),
+            )
+            .footer(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("cancel-replace")
+                            .outline()
+                            .label(t::CLOSE)
+                            .on_click(|_, w, cx| w.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("save-url")
+                            .primary()
+                            .label(t::SAVE_URL)
+                            .on_click(move |_, w, cx| {
+                                match control.replace_url(&target, &field.read(cx).value()) {
+                                    Ok(()) => w.close_dialog(cx),
+                                    Err(e) => {
+                                        fault.set(Some(e));
+                                        w.refresh()
+                                    }
+                                }
+                            }),
+                    ),
+            )
+    });
 }
 
 /// 结果只属于本次弹窗与输入的摘要；关闭后后台回执不能覆盖其他任务。

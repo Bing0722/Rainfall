@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.6.93"
+version = "0.6.94"
 edition = "2024"
 
 [workspace.lints.rust]

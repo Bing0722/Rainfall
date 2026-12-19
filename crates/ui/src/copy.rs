@@ -505,3 +505,9 @@ pub const HASH_START: &str = "开始校验";
 pub const HASH_MATCH: &str = "校验通过，文件与预期摘要一致。";
 pub const HASH_MISMATCH: &str = "摘要不一致，请核对来源，暂勿打开文件。";
 pub const HASH_UNAVAILABLE: &str = "无法读取文件或文件已变化，请检查保存位置。";
+
+pub const REPLACE_URL: &str = "替换下载链接…";
+pub const NEW_URL: &str = "新的下载链接";
+pub const REPLACE_HELP: &str =
+    "保存后请手动继续。仅同源同路径且强 ETag 与长度一致时可尝试续传，否则需从头另存。";
+pub const SAVE_URL: &str = "保存链接";

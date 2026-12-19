@@ -134,6 +134,15 @@ fn verify(t: TaskRecord, bytes: Vec<u8>) {
 
 #[tokio::test]
 async fn four_readers_pause_then_restore_only_unfinished_ranges() {
+    restore_ranges(false).await;
+}
+
+#[tokio::test]
+async fn renewed_signed_url_resumes_only_unfinished_ranges() {
+    restore_ranges(true).await;
+}
+
+async fn restore_ranges(renew: bool) {
     let (listener, spec) = setup("checkpoint");
     let server = thread::spawn(move || {
         let bytes = source();
@@ -147,7 +156,19 @@ async fn four_readers_pause_then_restore_only_unfinished_ranges() {
             let n = if i == 1 { PART } else { PREFIX };
             s.write_all(&bytes[*start..*start + n]).unwrap();
         }
-        probe(&listener);
+        if renew {
+            // 换链后首个探测必须使用新地址，不能被持久化路线覆盖回失效链接。
+            let (mut s, h) = accept(&listener);
+            assert!(h.starts_with("head /sample?renewed=1 "));
+            head(&mut s);
+            drop(s);
+            let (mut s, h) = accept(&listener);
+            assert!(h.starts_with("get /sample?renewed=1 "));
+            partial(&mut s, 0, 1);
+            s.write_all(&[0]).unwrap();
+        } else {
+            probe(&listener);
+        }
         drop(sockets);
         let mut starts = Vec::new();
         for _ in 0..3 {
@@ -176,6 +197,15 @@ async fn four_readers_pause_then_restore_only_unfinished_ranges() {
     handle.shutdown();
     job.await.unwrap();
     let (handle, inbox, mut events) = channels();
+    if renew {
+        handle
+            .replace_url(
+                paused.id,
+                (paused.generation, paused.sequence),
+                &format!("{}?renewed=1", paused.url),
+            )
+            .unwrap();
+    }
     handle.resume(paused.id, false).unwrap();
     let job = tokio::spawn(inbox.run_with_limit(Ok(Store(vec![paused])), 1));
     loop {

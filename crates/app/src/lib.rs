@@ -178,6 +178,9 @@ impl Controller {
             Priority::Normal,
         )
     }
+    pub fn replace_url(&self, row: &Row, url: &str) -> Result<(), Fault> {
+        self.handle.replace_url(row.id(), row.revision(), url)
+    }
     pub fn set_priority(&self, id: i64, priority: Priority) -> Result<(), Fault> {
         self.handle.set_priority(id, priority)
     }
