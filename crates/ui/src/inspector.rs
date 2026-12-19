@@ -534,6 +534,34 @@ impl Shell {
                                                 .into_any_element()
                                         }),
                                 )
+                                .when(avail.configure, |section| {
+                                    section.child(
+                                        v_flex().gap_1().text_xs().child(t::TASK_RATE).child(
+                                            TabBar::new(("task-rate", id as u64))
+                                                .segmented()
+                                                .small()
+                                                .children(t::TASK_RATES)
+                                                .selected_index(
+                                                    rainfall_app::RATES
+                                                        .iter()
+                                                        .position(|r| *r == row.rate_limit())
+                                                        .unwrap_or_default(),
+                                                )
+                                                .on_click(cx.listener(
+                                                    move |this, ix: &usize, _, cx| {
+                                                        this.fault = this
+                                                            .controller
+                                                            .set_rate(
+                                                                Some(id),
+                                                                rainfall_app::RATES[*ix],
+                                                            )
+                                                            .err();
+                                                        cx.notify();
+                                                    },
+                                                )),
+                                        ),
+                                    )
+                                })
                                 .child(meta_row(
                                     t::RESUME_CAPABILITY,
                                     if row.resumable() {

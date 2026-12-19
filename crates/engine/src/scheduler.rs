@@ -359,6 +359,7 @@ impl<S: TaskStore> Scheduler<S> {
                 stamp(&mut t);
                 changed.push(t.clone());
             }
+            self.client.limiter().set(Some(t.id), t.rate_limit);
             self.last_id = self.last_id.max(t.id);
             self.tasks.insert(t.id, t);
         }
@@ -437,11 +438,15 @@ impl<S: TaskStore> Scheduler<S> {
         match cmd {
             Command::Remove(id, generation) => self.remove(id, generation).await,
             Command::Rate(id, rate) => {
-                if id.is_none_or(|id| self.tasks.contains_key(&id)) {
-                    self.client.limiter().set(id, rate);
-                } else {
-                    let _ = self.inbox.events.send(Event::Error(Fault::Invalid));
+                if let Some(key) = id {
+                    let Some(mut t) = self.tasks.get(&key).cloned() else {
+                        return Ok(());
+                    };
+                    // 持久化失败时保留旧配额，保证界面与实际桶上限一致。
+                    t.rate_limit = rate;
+                    self.commit(t, false)?;
                 }
+                self.client.limiter().set(id, rate);
                 Ok(())
             }
             Command::Retries(count) => {

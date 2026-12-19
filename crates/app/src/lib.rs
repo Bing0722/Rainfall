@@ -318,6 +318,9 @@ pub struct Row {
     speed: i64,
 }
 impl Row {
+    pub fn rate_limit(&self) -> i64 {
+        self.record.rate_limit
+    }
     pub fn id(&self) -> i64 {
         self.record.id
     }

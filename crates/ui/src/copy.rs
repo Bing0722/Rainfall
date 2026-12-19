@@ -481,3 +481,6 @@ pub const UPDATE_ERR_DIGEST: &str = "该版本缺少可信 SHA-256 摘要，请�
 pub const UPDATE_ERR_CHECKSUM: &str = "安装包 SHA-256 校验未通过，已自动丢弃，请重试。";
 pub const UPDATE_ERR_PACKAGE: &str = "更新压缩包结构异常或包含未预期文件，已中止安装。";
 pub const UPDATE_ERR_DISK: &str = "无法写入临时更新文件，请检查磁盘空间与目录权限。";
+
+pub const TASK_RATE: &str = "任务限速（MB/s）";
+pub const TASK_RATES: [&str; 6] = ["不限", "1", "2", "5", "10", "20"];

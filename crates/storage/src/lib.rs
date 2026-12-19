@@ -5,7 +5,7 @@ use std::{fs::File, path::Path};
 use thiserror::Error;
 
 /// 当前支持的最新任务库 schema 版本（ADR-031 起升级至 v2，新增路线覆盖与路线追踪列）。
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -98,10 +98,10 @@ impl TaskRepository {
                 Self::backup_snapshot(&db, path, 0)?;
             }
             Self::initialize(&mut db).map_err(StorageError::Migration)?;
-        } else if version == 1 {
+        } else if version < SCHEMA_VERSION {
             // 按 AGENTS.md §4.4 规则 20：升级前先备份一致快照，再在同一事务内完成列追加与版本号递进。
-            Self::backup_snapshot(&db, path, 1)?;
-            Self::migrate_v1_to_v2(&mut db).map_err(StorageError::Migration)?;
+            Self::backup_snapshot(&db, path, version)?;
+            Self::migrate(&mut db, version).map_err(StorageError::Migration)?;
             tracing::info!(name:"migrated",target:"app.storage",schema=SCHEMA_VERSION);
         }
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;")?;
@@ -139,13 +139,17 @@ impl TaskRepository {
         tx.commit()
     }
 
-    fn migrate_v1_to_v2(db: &mut Connection) -> rusqlite::Result<()> {
+    fn migrate(db: &mut Connection, version: i64) -> rusqlite::Result<()> {
         let tx = db.transaction()?;
-        tx.execute_batch(
-            "ALTER TABLE tasks ADD COLUMN route_override INTEGER NOT NULL DEFAULT 0;
+        if version == 1 {
+            tx.execute_batch(
+                "ALTER TABLE tasks ADD COLUMN route_override INTEGER NOT NULL DEFAULT 0;
              ALTER TABLE tasks ADD COLUMN route_info TEXT;
              PRAGMA user_version=2;",
-        )?;
+            )?;
+        }
+        tx.execute_batch("ALTER TABLE tasks ADD COLUMN rate_limit INTEGER NOT NULL DEFAULT 0 CHECK(rate_limit >= 0);
+        PRAGMA user_version=3;")?;
         tx.commit()
     }
 
@@ -179,11 +183,11 @@ impl TaskRepository {
                 .map(serde_json::to_string)
                 .transpose()
                 .map_err(|_| StorageError::Invalid)?;
-            let changed=tx.execute("INSERT INTO tasks(id,generation,sequence,state,created_at,updated_at,url,final_url,directory,name,path,identity,validator,total,error,priority,retries,route_override,route_info)
-                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
-                ON CONFLICT(id) DO UPDATE SET generation=?2,sequence=?3,state=?4,updated_at=?6,final_url=?8,name=?10,path=?11,identity=?12,validator=?13,total=?14,error=?15,priority=?16,retries=?17,route_override=?18,route_info=?19
+            let changed=tx.execute("INSERT INTO tasks(id,generation,sequence,state,created_at,updated_at,url,final_url,directory,name,path,identity,validator,total,error,priority,retries,route_override,route_info,rate_limit)
+                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)
+                ON CONFLICT(id) DO UPDATE SET generation=?2,sequence=?3,state=?4,updated_at=?6,final_url=?8,name=?10,path=?11,identity=?12,validator=?13,total=?14,error=?15,priority=?16,retries=?17,route_override=?18,route_info=?19,rate_limit=?20
                 WHERE (tasks.generation,tasks.sequence)<(?2,?3)",
-                params![t.id,t.generation,t.sequence,format!("{:?}",t.state),t.created_at,t.updated_at,t.url,t.final_url,t.directory,t.name,t.path,t.identity,t.validator,t.segments.total(),t.error,t.priority as i8,t.retries,i64::from(t.route_override.as_u8()),route_info])?;
+                params![t.id,t.generation,t.sequence,format!("{:?}",t.state),t.created_at,t.updated_at,t.url,t.final_url,t.directory,t.name,t.path,t.identity,t.validator,t.segments.total(),t.error,t.priority as i8,t.retries,i64::from(t.route_override.as_u8()),route_info,t.rate_limit])?;
             if changed != 1 {
                 return Err(StorageError::Stale);
             }
@@ -237,6 +241,7 @@ impl TaskRepository {
                 id,
                 state,
                 retries: row.get("retries")?,
+                rate_limit: row.get("rate_limit")?,
                 priority: match row.get::<_, i8>("priority")? {
                     -1 => rainfall_domain::Priority::Low,
                     0 => rainfall_domain::Priority::Normal,

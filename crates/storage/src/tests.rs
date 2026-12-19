@@ -28,6 +28,7 @@ fn atomic_roundtrip_stale_rejection_and_dirty_exit() {
     let mut t = TaskRecord::queued(1, 0, "http://localhost/".into(), "D:/".into(), "a".into());
     t.generation = 2;
     t.retries = 3;
+    t.rate_limit = 12345;
     t.priority = rainfall_domain::Priority::High;
     t.route_override = RouteOverride::Proxy;
     t.route = Some(RouteTrace {
@@ -60,7 +61,7 @@ fn atomic_roundtrip_stale_rejection_and_dirty_exit() {
 }
 #[test]
 fn refuses_downgrade_and_rolls_back_migration() {
-    for v in [0, 3] {
+    for v in [0, 4] {
         let path = path("schema");
         let db = Connection::open(&path).unwrap();
         db.execute_batch(&format!(
@@ -131,6 +132,7 @@ fn upgrades_v1_database_with_backup_and_preserves_tasks() {
     assert_eq!(tasks[0].segments.downloaded(), 40);
     assert_eq!(tasks[0].route_override, RouteOverride::Auto);
     assert_eq!(tasks[0].route, None);
+    assert_eq!(tasks[0].rate_limit, 0);
     drop(store);
     std::fs::remove_file(backup).unwrap();
     cleanup(&path);
@@ -160,7 +162,7 @@ fn isolates_known_foreign_schema_and_keeps_using_new_store() {
 
 #[test]
 fn unknown_or_newer_database_is_not_bypassed() {
-    for version in [1, 3] {
+    for version in [1, 4] {
         let original = path("unknown");
         let directory = original.parent().unwrap();
         Connection::open(&original)
@@ -170,7 +172,7 @@ fn unknown_or_newer_database_is_not_bypassed() {
             ))
             .unwrap();
         let result = TaskRepository::open_directory(directory);
-        if version == 3 {
+        if version == 4 {
             assert!(matches!(result, Err(StorageError::Newer)))
         } else {
             assert!(matches!(result, Err(StorageError::Invalid)))

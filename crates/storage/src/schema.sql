@@ -10,7 +10,8 @@ CREATE TABLE tasks (
     total INTEGER CHECK(total >= 0), error TEXT,
     retries INTEGER NOT NULL DEFAULT 0, digest TEXT,
     route_override INTEGER NOT NULL DEFAULT 0,
-    route_info TEXT
+    route_info TEXT,
+    rate_limit INTEGER NOT NULL DEFAULT 0 CHECK(rate_limit >= 0)
 );
 CREATE INDEX queue ON tasks(state,priority,created_at);
 CREATE TABLE segments (
@@ -24,4 +25,4 @@ CREATE TABLE segments (
 );
 CREATE TABLE runtime(id INTEGER PRIMARY KEY CHECK(id=1),dirty INTEGER NOT NULL,clean_exit INTEGER);
 INSERT INTO runtime VALUES(1,0,NULL);
-PRAGMA user_version=2;
+PRAGMA user_version=3;
