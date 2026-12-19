@@ -1620,9 +1620,8 @@ impl Shell {
                                 )
                             });
 
-                            let behavior_card =
-                                settings_card(|| {
-                                    hero::whisper_card(cx)
+                            let behavior_card = settings_card(|| {
+                                hero::whisper_card(cx)
                                     .w_full()
                                     .px_4()
                                     .py_2()
@@ -1715,17 +1714,21 @@ impl Shell {
                                         },
                                     ))
                                     .child(
-                                        row(t::COMPLETION,false).child(
- TabBar::new("completion-action").segmented().small().children(t::COMPLETION_OPTIONS)
- .selected_index(prefs.completion)
- .on_click(cx.listener(|this,i:&usize,_,cx|{
- this.controller.configure(|p|p.completion=*i);
- cx.notify();
- })),
- ),
- )
- .child(
- row(t::CLASSIFY, false).child(
+                                        row(t::COMPLETION, false).child(
+                                            TabBar::new("completion-action")
+                                                .segmented()
+                                                .small()
+                                                .children(t::COMPLETION_OPTIONS)
+                                                .selected_index(prefs.completion)
+                                                .on_click(cx.listener(|this, i: &usize, _, cx| {
+                                                    this.controller
+                                                        .configure(|p| p.completion = *i);
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                    )
+                                    .child(
+                                        row(t::CLASSIFY, false).child(
                                             TabBar::new("classify")
                                                 .segmented()
                                                 .small()
@@ -1755,7 +1758,7 @@ impl Shell {
                                                 })),
                                         ),
                                     )
-                                });
+                            });
 
                             view.child(two_col(transfer_card, behavior_card))
                         })

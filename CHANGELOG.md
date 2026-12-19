@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [0.6.101] - 2026-12-20
+
+- style(ui): 修正完成操作设置的赋值格式
+
+变更文件：新增 0、修改 5、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/pages.rs`
+
 ## [0.6.100] - 2026-12-20
 
 - feat(app): 支持配置下载完成后的自动操作
