@@ -533,6 +533,10 @@ impl Shell {
             self.close_inspector(window, cx);
             return;
         }
+        if self.pages.current == 0 && !self.table.read(cx).delegate().list.marked.is_empty() {
+            self.mark_all(false, cx);
+            return;
+        }
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         self.focus.focus(window, cx);
     }
@@ -767,7 +771,7 @@ impl Render for Shell {
                     cx.notify();
                 }
             }))
-            .on_action(cx.listener(|this, _: &RemoveRecord, w, cx| this.remove_record(w, cx)))
+            .on_action(cx.listener(|this, _: &RemoveRecord, w, cx| this.remove_marked(w, cx)))
             .on_action(cx.listener(Self::clear))
             .on_action(cx.listener(Self::show_details))
             .on_action(cx.listener(|this, _: &ToggleTransfer, w, cx| this.toggle(w, cx)))

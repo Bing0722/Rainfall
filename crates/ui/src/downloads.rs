@@ -131,6 +131,26 @@ pub(super) fn render_segmented_bar(row: &Row, tall: bool, cx: &App) -> AnyElemen
         .into_any_element()
 }
 
+fn task_check(shell: WeakEntity<Shell>, id: i64, checked: bool) -> impl IntoElement {
+    component::checkbox::Checkbox::new(("mark-task", id as u64))
+        .checked(checked)
+        .accessibility_label(t::MARK)
+        .on_change(move |on, _, cx| {
+            let _ = shell.update(cx, |this, cx| {
+                this.table.update(cx, |table, cx| {
+                    let list = &mut table.delegate_mut().list;
+                    if *on && list.position(id).is_some() {
+                        list.marked.insert(id);
+                    } else {
+                        list.marked.remove(&id);
+                    }
+                    cx.notify();
+                });
+                cx.notify();
+            });
+        })
+}
+
 pub(super) struct Downloads {
     pub(super) list: TaskList,
     shell: WeakEntity<Shell>,
@@ -262,6 +282,11 @@ impl TableDelegate for Downloads {
                     .items_center()
                     .overflow_hidden()
                     .w_full()
+                    .child(task_check(
+                        self.shell.clone(),
+                        id,
+                        self.list.marked.contains(&id),
+                    ))
                     .child(
                         Icon::new(Glyph::File)
                             .small()
@@ -595,6 +620,59 @@ impl Shell {
         let list_avail =
             ListAvailability::evaluate(self.ready, &self.table.read(cx).delegate().list);
         let shell = cx.weak_entity();
+        let list = &self.table.read(cx).delegate().list;
+        let n = list.marked.len();
+        if n > 0 {
+            let pauses = list.marked_rows().filter(|r| r.can_pause()).count();
+            let resumes = list
+                .marked_rows()
+                .filter(|r| r.can_resume() && !r.needs_restart())
+                .count();
+            let remove = list.marked_rows().all(Row::can_remove);
+            return h_flex()
+                .gap_1()
+                .text_xs()
+                .child(t::marked(n))
+                .child(
+                    Button::new("mark-all")
+                        .small()
+                        .ghost()
+                        .label(t::SELECT_VISIBLE)
+                        .disabled(n == list.count())
+                        .on_click(cx.listener(|this, _, _, cx| this.mark_all(true, cx))),
+                )
+                .child(
+                    Button::new("mark-pause")
+                        .small()
+                        .ghost()
+                        .label(t::affected(t::PAUSE, pauses))
+                        .disabled(pauses == 0 || !self.ready)
+                        .on_click(cx.listener(|this, _, w, cx| this.batch(true, w, cx))),
+                )
+                .child(
+                    Button::new("mark-resume")
+                        .small()
+                        .ghost()
+                        .label(t::affected(t::RESUME, resumes))
+                        .disabled(resumes == 0 || !self.ready)
+                        .on_click(cx.listener(|this, _, w, cx| this.batch(false, w, cx))),
+                )
+                .child(
+                    Button::new("mark-remove")
+                        .small()
+                        .ghost()
+                        .label(t::REMOVE)
+                        .disabled(!remove || !self.ready)
+                        .on_click(cx.listener(|this, _, w, cx| this.remove_marked(w, cx))),
+                )
+                .child(
+                    Button::new("unmark")
+                        .small()
+                        .ghost()
+                        .label(t::UNMARK)
+                        .on_click(cx.listener(|this, _, _, cx| this.mark_all(false, cx))),
+                );
+        }
         let downloads_dir = self.controller.downloads();
         // 1 rem = 13 px，工具栏按钮统一取 `h_8()`（26 px）并留足水平内边距，避免中文文字顶边。
         h_flex()
@@ -662,12 +740,18 @@ impl Shell {
                     .accessibility_label(t::MORE_ACTIONS)
                     .tooltip(t::MORE_ACTIONS)
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                        let all = shell.clone();
                         let s1 = shell.clone();
                         let s2 = shell.clone();
                         let s3 = shell.clone();
                         let s4 = shell.clone();
                         let dir = downloads_dir.clone();
-                        menu.item(
+                        menu.item(PopupMenuItem::new(t::SELECT_VISIBLE).on_click(
+                            move |_, _, cx| {
+                                let _ = all.update(cx, |this, cx| this.mark_all(true, cx));
+                            },
+                        ))
+                        .item(
                             PopupMenuItem::new(t::PAUSE_ALL)
                                 .icon(Icon::new(Glyph::Pause))
                                 .disabled(!list_avail.pause_all)
@@ -921,6 +1005,68 @@ impl Shell {
         cx.notify();
     }
 
+    pub(super) fn mark_all(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().list.mark_all(on);
+            cx.notify()
+        });
+        cx.notify()
+    }
+    pub(super) fn remove_marked(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.ready || self.pages.current != 0 || w.has_active_dialog(cx) {
+            return;
+        }
+        let list = &self.table.read(cx).delegate().list;
+        if list.marked.is_empty() {
+            self.remove_record(w, cx);
+            return;
+        }
+        if list.marked_rows().any(|r| !r.can_remove()) {
+            return;
+        }
+        let ids = list.marked_rows().map(Row::id).collect();
+        self.confirm_records(ids, w, cx)
+    }
+    fn confirm_records(&mut self, ids: Vec<i64>, w: &mut Window, cx: &mut Context<Self>) {
+        if ids.is_empty() {
+            return;
+        }
+        let weak = cx.weak_entity();
+        let ids = Rc::new(ids);
+        w.open_alert_dialog(cx, move |alert, _, cx| {
+            let weak = weak.clone();
+            let ids = ids.clone();
+            kit::apply_overlay_surface(
+                alert
+                    .title(t::remove_many(ids.len()))
+                    .description(t::RECORDS_ONLY)
+                    .confirm()
+                    .ok_text(t::REMOVE_RECORDS)
+                    .cancel_text(t::CANCEL)
+                    .on_ok(move |_, _, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            if !this.ready {
+                                return;
+                            }
+                            let list = &this.table.read(cx).delegate().list;
+                            // 确认框打开期间状态可能变化；只处理原集合与当前可见集合的交集。
+                            for id in ids.iter().copied() {
+                                if list.position(id).is_some()
+                                    && list.by_id(id).is_some_and(Row::can_remove)
+                                    && let Err(e) = this.controller.remove(id)
+                                {
+                                    this.fault = Some(e);
+                                    break;
+                                }
+                            }
+                            cx.notify();
+                        });
+                        true
+                    }),
+                cx,
+            )
+        });
+    }
     pub(super) fn clear_completed(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.ready || w.has_active_dialog(cx) {
             return;
@@ -1215,6 +1361,11 @@ impl Shell {
                                                     .min_w_0()
                                                     .items_center()
                                                     .gap_2()
+                                                    .child(task_check(
+                                                        shell.clone(),
+                                                        id,
+                                                        list.marked.contains(&id),
+                                                    ))
                                                     .child(
                                                         h_flex()
                                                             .size_6()
@@ -1434,10 +1585,27 @@ impl Shell {
     }
 
     pub(super) fn batch(&mut self, pause: bool, w: &mut Window, cx: &mut Context<Self>) {
-        if !self.ready || w.has_active_dialog(cx) {
+        if !self.ready || self.pages.current != 0 || w.has_active_dialog(cx) {
             return;
         }
         let list = &self.table.read(cx).delegate().list;
+        if !list.marked.is_empty() {
+            for row in list.marked_rows() {
+                let result = if pause && row.can_pause() {
+                    self.controller.pause(row.id())
+                } else if !pause && row.can_resume() && !row.needs_restart() {
+                    self.controller.resume(row.id(), false)
+                } else {
+                    continue;
+                };
+                if let Err(e) = result {
+                    self.fault = Some(e);
+                    break;
+                }
+            }
+            cx.notify();
+            return;
+        }
         let avail = ListAvailability::evaluate(self.ready, list);
         if (pause && !avail.pause_all) || (!pause && !avail.resume_all) {
             return;
@@ -1574,6 +1742,12 @@ impl Shell {
     }
 
     pub(super) fn toggle(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let list = &self.table.read(cx).delegate().list;
+        if !list.marked.is_empty() {
+            let pause = list.marked_rows().any(Row::can_pause);
+            self.batch(pause, w, cx);
+            return;
+        }
         self.command(
             self.selected(cx).as_ref().is_some_and(Row::can_pause),
             w,

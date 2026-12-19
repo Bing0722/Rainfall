@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+## [0.6.98] - 2026-12-20
+
+- feat(ui): 支持勾选可见任务批量管理
+
+变更文件：新增 0、修改 10、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/list.rs`
+- 修改 `"docs/05-\347\225\214\351\235\242\350\256\276\350\256\241.md"`
+- 修改 `"docs/07-\350\256\276\350\256\241\345\206\263\347\255\226.md"`
+
 ## [0.6.97] - 2026-12-20
 
 - feat(engine): 按磁盘卷实时预警全队列空间风险

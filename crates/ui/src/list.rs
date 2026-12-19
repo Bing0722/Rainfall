@@ -95,6 +95,7 @@ pub struct TaskList {
     // 同一链接允许有多条记录，删除其中一条不能让其他记录失去匹配。
     keys: BTreeMap<i64, String>,
     visible: Vec<i64>,
+    pub(super) marked: HashSet<i64>,
     removed: HashSet<i64>,
     pub(super) query: String,
     status_filter: StatusFilter,
@@ -103,6 +104,16 @@ pub struct TaskList {
 }
 
 impl TaskList {
+    pub(super) fn mark_all(&mut self, checked: bool) {
+        self.marked.clear();
+        if checked {
+            self.marked.extend(self.visible.iter().copied());
+        }
+    }
+    pub(super) fn marked_rows(&self) -> impl Iterator<Item = &Row> {
+        self.visible_rows()
+            .filter(|r| self.marked.contains(&r.id()) && self.matches(r))
+    }
     pub fn row(&self, index: usize) -> Option<&Row> {
         self.rows.get(self.visible.get(index)?)
     }
@@ -161,6 +172,12 @@ impl TaskList {
             .filter(|r| self.matches(r))
             .map(Row::id)
             .collect();
+        // 过滤后的隐藏行不能在稍后切回时悄悄参与批量操作。
+        self.marked.retain(|id| {
+            self.rows.get(id).is_some_and(|r| {
+                self.status_filter.matches(r) && r.name().to_lowercase().contains(&self.query)
+            })
+        });
         self.visible.sort_by_key(|id| {
             use TaskState::*;
             let order = match self.rows[id].state() {
@@ -212,6 +229,9 @@ impl TaskList {
                             || r.local() != row.local()
                     });
                 let existed_visible = !created && self.position(row.id()).is_some();
+                if !self.matches(&row) {
+                    self.marked.remove(&row.id());
+                }
                 self.rows.insert(row.id(), row);
                 if !reorder {
                     return;
@@ -346,6 +366,18 @@ pub(super) fn eta(row: &Row) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn select_all_uses_visible_ids_and_can_be_cleared() {
+        let mut list = super::TaskList {
+            visible: vec![91, 4, 22],
+            ..Default::default()
+        };
+        list.mark_all(true);
+        assert_eq!(list.marked.len(), 3);
+        assert!(list.marked.contains(&91));
+        list.mark_all(false);
+        assert!(list.marked.is_empty());
+    }
     #[test]
     fn large_byte_counts() {
         assert_eq!(bytes(50_000_000_001), "50.0 GB");

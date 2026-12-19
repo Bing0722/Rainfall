@@ -604,6 +604,20 @@ pub fn space_warning(warnings: &[rainfall_app::SpaceWarning]) -> Option<String> 
     text.push('。');
     Some(text)
 }
+pub const SELECT_VISIBLE: &str = "全选当前列表";
+pub const UNMARK: &str = "取消勾选";
+pub const MARK: &str = "勾选任务";
+pub const REMOVE_RECORDS: &str = "移除记录";
+pub const RECORDS_ONLY: &str = "只移除记录，保留本地文件。进行中的任务将停止。";
+pub fn marked(n: usize) -> String {
+    format!("已选 {n}")
+}
+pub fn affected(label: &str, n: usize) -> String {
+    format!("{label} {n}")
+}
+pub fn remove_many(n: usize) -> String {
+    format!("移除 {n} 条任务记录？")
+}
 #[cfg(test)]
 mod diagnosis_tests {
     #[test]
