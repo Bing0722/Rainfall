@@ -1,4 +1,5 @@
 //! Validate every representation before submitting its bytes to the writer.
+use crate::metrics::Meter;
 mod parallel;
 pub(crate) use parallel::Prepared;
 mod range;
@@ -430,6 +431,18 @@ impl FullResponse {
         stop: tokio::sync::oneshot::Receiver<()>,
         progress: impl FnMut(Position),
     ) -> Result<TransferReport, TransferError> {
+        self.save_metered(run, file, stop, progress, &Meter::new(run))
+            .await
+    }
+
+    async fn save_metered(
+        self,
+        run: Run,
+        file: File,
+        stop: tokio::sync::oneshot::Receiver<()>,
+        progress: impl FnMut(Position),
+        meter: &Meter,
+    ) -> Result<TransferReport, TransferError> {
         let mut map = SegmentPlanner::default()
             .plan(self.total, false, false)
             .map_err(|_| TransferError::InvalidResponse)?;
@@ -438,7 +451,7 @@ impl FullResponse {
                 .map_err(|_| TransferError::InvalidResponse)?;
         }
         let mut writer = Writer::start(run, file, map);
-        let result = self.copy(run, &mut writer, stop, progress).await;
+        let result = self.copy(run, &mut writer, stop, progress, meter).await;
         let mut drain = writer.drain().await?;
         let outcome = match drain.failure {
             Some(error) => Err(error.into()),
@@ -462,7 +475,10 @@ impl FullResponse {
         writer: &mut Writer,
         mut stop: tokio::sync::oneshot::Receiver<()>,
         mut progress: impl FnMut(Position),
+        meter: &Meter,
     ) -> Result<(), TransferError> {
+        let _reader = meter.reader();
+        meter.request();
         let mut pos = Position {
             run,
             sequence: 0,
@@ -470,11 +486,13 @@ impl FullResponse {
             offset: self.offset,
         };
         loop {
+            let network = meter.network.start();
             let chunk = tokio::select! {
                 biased;
                 _=&mut stop=>return Err(TransferError::Interrupted),
                 chunk=timeout(IDLE,self.response.chunk())=>chunk.map_err(|_|TransferError::Timeout)??,
             };
+            drop(network);
             let Some(chunk) = chunk else { break };
             if self
                 .total
@@ -484,11 +502,13 @@ impl FullResponse {
             }
             let mut rest = &chunk[..];
             while !rest.is_empty() {
+                let quota = meter.quota.start();
                 let count = tokio::select! {
                     biased;
                     _=&mut stop=>return Err(TransferError::Interrupted),
                     n=self.limiter.grant(run.task_id,rest.len().min(MAX_BLOCK))=>n?,
                 };
+                drop(quota);
                 let (data, tail) = rest.split_at(count);
                 rest = tail;
                 if !matches!(
@@ -498,8 +518,11 @@ impl FullResponse {
                     return Err(TransferError::Interrupted);
                 }
                 pos.sequence += 1;
+                let wait = meter.writer.start();
                 let receipt = writer.enqueue(pos, data.into()).await?;
                 pos = receipt.await.map_err(|_| WriteError::Stopped)??;
+                drop(wait);
+                meter.confirm(count as i64);
                 progress(pos);
             }
         }

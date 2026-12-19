@@ -464,6 +464,34 @@ impl Shell {
                                         .child(format!("{} {}", t::REMAINING, list::eta(&row))),
                                 ),
                         )
+                        .when_some(self.controller.transfer_stats(&row), |body, stats| {
+                            let (waits, hint) = t::wait_summary(
+                                stats.network.as_nanos(),
+                                stats.quota.as_nanos(),
+                                stats.writer.as_nanos(),
+                            );
+                            body.child(
+                                v_flex()
+                                    .gap_1()
+                                    .pt_2()
+                                    .border_t_1()
+                                    .border_color(border)
+                                    .child(meta_row(
+                                        t::RUN_RATE,
+                                        list::rate(stats.average),
+                                        true,
+                                        cx,
+                                    ))
+                                    .child(meta_row(
+                                        t::RUN_REQUESTS,
+                                        t::request_counts(stats.requests, stats.peak),
+                                        false,
+                                        cx,
+                                    ))
+                                    .child(meta_row(t::RUN_WAITS, waits, false, cx))
+                                    .child(meta_row(t::RUN_HINT, hint.into(), false, cx)),
+                            )
+                        })
                         .when(!segment_rows.is_empty(), |body| {
                             body.child(
                                 v_flex()

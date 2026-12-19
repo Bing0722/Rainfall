@@ -232,11 +232,14 @@ impl Prepared {
         run: Run,
         file: File,
         task: TaskRecord,
+        meter: Arc<Meter>,
         mut stop: oneshot::Receiver<()>,
         mut progress: impl FnMut(Position),
     ) -> Result<TransferReport, TransferError> {
         let (client, limit) = match self {
-            Self::Single(full) => return full.save_controlled(run, file, stop, progress).await,
+            Self::Single(full) => {
+                return full.save_metered(run, file, stop, progress, &meter).await;
+            }
             Self::Ranges { client, limit } => (client, limit),
         };
         let task = Arc::new(task);
@@ -264,13 +267,14 @@ impl Prepared {
                     let client = client.clone();
                     let task = task.clone();
                     let tx = tx.clone();
+                    let meter=meter.clone();
                     let end=row.end.ok_or(TransferError::Restart)?;
                     let next=window_end(row.committed_offset,end,size);
                     let mut window=row;
                     window.end=Some(next);
                     readers.spawn(async move {
                         let started=std::time::Instant::now();
-                        let result=client.read_segment(&task,index,window,tx).await;
+                        let result=client.read_segment(&task,index,window,tx,&meter).await;
                         let size=window_size(next-row.committed_offset,started.elapsed());
                         // 仅成功收到整窗写入回执后，才允许同一持久段的后续请求入队。
                         row.committed_offset=next;
@@ -300,6 +304,7 @@ impl Prepared {
                         let receipt=writer.enqueue(pos,block.data).await?;
                         // 调度器和分段读取者共用同一份成功回执，重试起点才会与已写进度一致。
                         let written=receipt.await.map_err(|_|WriteError::Stopped)??;
+                        meter.confirm(written.offset-block.offset);
                         progress(written);
                         let _=block.ack.send(written.offset);
                     }
@@ -333,7 +338,9 @@ impl HttpClient {
         index: usize,
         row: rainfall_domain::Segment,
         tx: mpsc::Sender<Pending>,
+        meter: &Meter,
     ) -> Result<(), TransferError> {
+        let _reader = meter.reader();
         let url = Url::parse(task.final_url.as_deref().ok_or(TransferError::Restart)?)
             .map_err(|_| TransferError::InvalidUrl)?;
         let token = task.validator.as_deref().ok_or(TransferError::Restart)?;
@@ -346,6 +353,8 @@ impl HttpClient {
         let mut reprobed = false;
         loop {
             let result = async {
+                meter.request();
+                let headers = meter.network.start();
                 let (mut response, _) = self
                     .range_request_routed(
                         source,
@@ -357,22 +366,28 @@ impl HttpClient {
                         task.route_override,
                     )
                     .await?;
-                while let Some(chunk) = timeout(IDLE, response.chunk())
-                    .await
-                    .map_err(|_| TransferError::Timeout)??
-                {
+                drop(headers);
+                while let Some(chunk) = {
+                    let _network = meter.network.start();
+                    timeout(IDLE, response.chunk())
+                        .await
+                        .map_err(|_| TransferError::Timeout)??
+                } {
                     if chunk.len() as i64 > end - offset {
                         return Err(TransferError::InvalidResponse);
                     }
                     let mut rest = &chunk[..];
                     while !rest.is_empty() {
+                        let quota = meter.quota.start();
                         let n = self
                             .limiter()
                             .grant(task.id, rest.len().min(MAX_BLOCK))
                             .await?;
+                        drop(quota);
                         let (data, tail) = rest.split_at(n);
                         rest = tail;
                         let (ack, receipt) = oneshot::channel();
+                        let _write = meter.writer.start();
                         tx.send(Pending {
                             segment: index,
                             offset,

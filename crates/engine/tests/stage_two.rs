@@ -495,6 +495,11 @@ async fn dynamic_windows_keep_two_checkpoint_rows() {
         let t = next(&mut events).await;
         if t.state == Completed {
             assert_eq!(t.segments.rows().len(), 2);
+            let stats = handle.transfer_stats(t.id, t.generation).unwrap();
+            assert_eq!(stats.written, SIZE as i64);
+            assert_eq!(stats.requests, 4);
+            assert!((1..=2).contains(&stats.peak));
+            assert!(stats.average > 0 && !stats.network.is_zero() && !stats.writer.is_zero());
             verify(t, server.join().unwrap());
             break;
         }

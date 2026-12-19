@@ -9,6 +9,7 @@ mod settings;
 pub mod updater;
 use TaskState::*;
 use directories::{BaseDirs, UserDirs};
+pub use rainfall_engine::TransferStats;
 use rainfall_engine::scheduler::{self, Event, Handle, Spec, TaskRecord, TaskStore};
 pub use rainfall_engine::scheduler::{
     Fault, LocalFile, Priority, RouteOverride, RouteTrace, RouteTransport, Segment, TaskState,
@@ -134,6 +135,10 @@ pub struct Controller {
 }
 impl Controller {
     /// 读取最近一轮全队列快照，窗口关闭或过滤时仍由引擎继续监测。
+    /// 旧行不能展示下一代的速度，重启后没有采样时隐藏统计。
+    pub fn transfer_stats(&self, row: &Row) -> Option<TransferStats> {
+        self.handle.transfer_stats(row.id(), row.revision().0)
+    }
     pub fn space_warnings(&self) -> std::sync::Arc<Vec<SpaceWarning>> {
         self.handle.space_warnings()
     }

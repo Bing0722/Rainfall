@@ -6,6 +6,31 @@
 
 ## [Unreleased]
 
+## [0.6.105] - 2026-12-20
+
+- feat(ui): 在任务详情展示传输统计与等待分析
+
+变更文件：新增 1、修改 17、删除 0
+
+- 新增 `crates/engine/src/metrics.rs`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/lib.rs`
+- 修改 `crates/engine/src/lib.rs`
+- 修改 `crates/engine/src/scheduler.rs`
+- 修改 `crates/engine/src/transfer.rs`
+- 修改 `crates/engine/src/transfer/parallel.rs`
+- 修改 `crates/engine/src/transfer/tests.rs`
+- 修改 `crates/engine/tests/stage_two.rs`
+- 修改 `crates/ui/src/copy.rs`
+- 修改 `crates/ui/src/inspector.rs`
+- 修改 `"docs/04-\344\270\213\350\275\275\345\274\225\346\223\216.md"`
+- 修改 `"docs/05-\347\225\214\351\235\242\350\256\276\350\256\241.md"`
+- 修改 `"docs/06-\345\267\245\347\250\213\344\270\216\344\272\244\344\273\230.md"`
+- 修改 `"docs/07-\350\256\276\350\256\241\345\206\263\347\255\226.md"`
+
 ## [0.6.104] - 2026-12-20
 
 - feat(engine): 按网络故障与恢复情况自适应并发

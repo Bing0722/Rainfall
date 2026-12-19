@@ -48,7 +48,18 @@ fn download(url: &str, name: &str, expected: Option<i64>) -> (TransferReport, Ve
     let result = Runtime::new().unwrap().block_on(async {
         let response = client().open_full(url).await.unwrap();
         assert_eq!(response.total(), expected);
-        response.save(RUN, file.try_clone().unwrap()).await.unwrap()
+        let registry = crate::metrics::Registry::default();
+        let meter = registry.start(RUN);
+        let (_stop, rx) = tokio::sync::oneshot::channel();
+        let report = response
+            .save_metered(RUN, file.try_clone().unwrap(), rx, |_| {}, &meter)
+            .await
+            .unwrap();
+        let stats = registry.snapshot(RUN.task_id, RUN.generation).unwrap();
+        assert_eq!(stats.requests, 1);
+        assert_eq!(stats.peak, 1);
+        assert_eq!(stats.written, report.segments.downloaded());
+        report
     });
     use std::io::Seek;
     file.rewind().unwrap();

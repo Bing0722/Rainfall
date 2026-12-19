@@ -134,6 +134,7 @@ pub enum Event {
 
 #[derive(Clone)]
 pub struct Handle {
+    stats: crate::metrics::Registry,
     space: watch::Receiver<Arc<Vec<crate::space::Warning>>>,
     commands: mpsc::Sender<Command>,
     pause: mpsc::Sender<i64>,
@@ -148,6 +149,9 @@ fn send<T>(tx: &mpsc::Sender<T>, cmd: T) -> Result<(), Fault> {
 }
 
 impl Handle {
+    pub fn transfer_stats(&self, id: i64, generation: i64) -> Option<crate::TransferStats> {
+        self.stats.snapshot(id, generation)
+    }
     pub fn space_warnings(&self) -> Arc<Vec<crate::space::Warning>> {
         self.space.borrow().clone()
     }
@@ -226,6 +230,7 @@ impl Handle {
 }
 
 pub struct Inbox {
+    stats: crate::metrics::Registry,
     space: watch::Sender<Arc<Vec<crate::space::Warning>>>,
     commands: mpsc::Receiver<Command>,
     pause: mpsc::Receiver<i64>,
@@ -234,6 +239,7 @@ pub struct Inbox {
 }
 
 pub fn channels() -> (Handle, Inbox, mpsc::UnboundedReceiver<Event>) {
+    let stats = crate::metrics::Registry::default();
     let (space_tx, space) = watch::channel(Arc::default());
     let (commands, rx) = mpsc::channel(64);
     let (pause, control) = mpsc::channel(32);
@@ -241,12 +247,14 @@ pub fn channels() -> (Handle, Inbox, mpsc::UnboundedReceiver<Event>) {
     let (events, out) = mpsc::unbounded_channel();
     (
         Handle {
+            stats: stats.clone(),
             space,
             commands,
             pause,
             quit,
         },
         Inbox {
+            stats,
             space: space_tx,
             commands: rx,
             pause: control,
@@ -480,6 +488,7 @@ impl<S: TaskStore> Scheduler<S> {
         self.client.limiter().set(Some(id), 0);
         tracing::info!(name:"task_removed",target:"app.engine.sched",task_id=id,generation=t.generation);
         self.tasks.remove(&id);
+        self.inbox.stats.remove(id);
         self.budgets.remove(&id);
         let _ = self.inbox.events.send(Event::Removed(id));
         Ok(())
@@ -763,12 +772,14 @@ impl<S: TaskStore> Scheduler<S> {
                             dirty: false,
                         },
                     );
+                    let meter = self.inbox.stats.start(run);
                     self.workers.spawn(async move {
                         let result = response
-                            .save_controlled(run, file, checkpoint, rx, |pos| {
+                            .save_controlled(run, file, checkpoint, meter.clone(), rx, |pos| {
                                 tx.send_modify(|rows| rows[pos.segment] = Some(pos));
                             })
                             .await;
+                        meter.finish();
                         (
                             run,
                             match result {

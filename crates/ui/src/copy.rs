@@ -639,8 +639,48 @@ pub fn affected(label: &str, n: usize) -> String {
 pub fn remove_many(n: usize) -> String {
     format!("移除 {n} 条任务记录？")
 }
+pub const RUN_RATE: &str = "本次平均速度";
+pub const RUN_REQUESTS: &str = "数据请求";
+pub const RUN_WAITS: &str = "累计等待占比";
+pub const RUN_HINT: &str = "传输分析";
+pub fn request_counts(requests: u64, peak: u64) -> String {
+    format!("{requests} 次 · 峰值 {peak} 路读取")
+}
+
+/// 分母是各读取者累计等待时间，并发时可能超过实际传输时长。
+pub fn wait_summary(network: u128, quota: u128, writer: u128) -> (String, &'static str) {
+    let total = network + quota + writer;
+    if total == 0 {
+        return (String::from("采样中或传输时间较短"), "样本不足");
+    }
+    let n = (network * 100 + total / 2) / total;
+    let q = (quota * 100 + total / 2) / total;
+    let w = (writer * 100 + total / 2) / total;
+    let hint = if total < 500_000_000 {
+        "样本不足"
+    } else if q >= 60 {
+        "限速等待较多，可检查限速设置"
+    } else if w >= 60 {
+        "写入等待较多，可检查磁盘负载"
+    } else if n >= 60 {
+        "网络等待较多，可检查线路或源站"
+    } else {
+        "等待较分散"
+    };
+    (format!("网络 {n}% · 限速 {q}% · 写入 {w}%"), hint)
+}
+
 #[cfg(test)]
 mod diagnosis_tests {
+    #[test]
+    fn separates_network_quota_and_writer_waits() {
+        let second = 1_000_000_000;
+        assert!(super::wait_summary(1, 0, 0).0.contains("100%"));
+        assert_eq!(super::wait_summary(1, 0, 0).1, "样本不足");
+        assert!(super::wait_summary(second, 0, 0).1.starts_with("网络"));
+        assert!(super::wait_summary(0, second, 0).1.starts_with("限速"));
+        assert!(super::wait_summary(0, 0, second).1.starts_with("写入"));
+    }
     #[test]
     fn advice_is_local_and_specific() {
         use super::{Recovery, failure, recovery};
