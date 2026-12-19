@@ -63,14 +63,14 @@ impl Instance {
                     // ERROR_NO_DATA: a client exited before ConnectNamedPipe.
                     Err(e) if e.raw_os_error() == Some(232) => show.notify_one(),
                     Err(e) => {
-                        eprintln!("app.instance: {e}");
+                        tracing::warn!(name:"pipe_failed",target:"app.instance",os_code=e.raw_os_error());
                         break;
                     }
                 }
                 if let Err(e) = pipe.disconnect()
                     && e.raw_os_error() != Some(233)
                 {
-                    eprintln!("app.instance: {e}");
+                    tracing::warn!(name:"pipe_failed",target:"app.instance",os_code=e.raw_os_error());
                     break;
                 }
             }

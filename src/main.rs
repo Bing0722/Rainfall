@@ -25,13 +25,17 @@ fn main() -> std::io::Result<()> {
     let feed = instance.attach(feed);
     let updater_controller = controller.clone();
     rainfall_ui::run(controller, feed);
-    session.shutdown();
+    if !session.shutdown() {
+        tracing::error!(name:"shutdown_timeout",target:"app.startup", "");
+    } else {
+        tracing::info!(name:"runtime_stopped",target:"app.startup", "");
+    }
     // 必须在排空写入、关闭 SQLite 并释放单实例命名管道后再拉起更新接力脚本，
     // 确保新版本启动时不会撞上即将退出的旧进程管道锁（ADR-032）。
     #[cfg(windows)]
     drop(instance);
     if let Err(err) = updater_controller.apply_pending_update() {
-        eprintln!("app.updater: {err}");
+        tracing::error!(name:"handoff_failed",target:"app.updater",os_code=err.raw_os_error());
     }
     Ok(())
 }

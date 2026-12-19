@@ -140,6 +140,9 @@ impl Settings {
         let loaded = path.as_deref().map(Preferences::load).transpose();
         let failed = watch::Sender::new(loaded.is_err());
         let writable = loaded.is_ok();
+        if !writable {
+            tracing::warn!(name:"settings_read_failed",target:"app.settings", "");
+        }
         let latest = Arc::new(Mutex::new(loaded.ok().flatten().unwrap_or_default()));
         let (wake, rx) = mpsc::sync_channel(1);
         let settings = Self {
@@ -151,7 +154,11 @@ impl Settings {
             while let Ok(false) = rx.recv() {
                 if writable && let Some(path) = &path {
                     let snapshot = latest.lock().unwrap().clone();
-                    failed.send_replace(snapshot.save(path).is_err());
+                    // 持续失败只报告首次，避免频繁修改设置时刷屏。
+                    let error = snapshot.save(path).is_err();
+                    if !failed.send_replace(error) && error {
+                        tracing::warn!(name:"settings_write_failed",target:"app.settings", "");
+                    }
                 }
             }
         });

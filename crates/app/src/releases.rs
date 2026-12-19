@@ -464,6 +464,11 @@ impl Releases {
                                 tx.send_replace(Release::Checking);
                                 let policy = settings.snapshot().network;
                                 let status = fetch(repo_path, &policy).await.unwrap_or(Release::Failed);
+                                if matches!(status,Release::Failed) {
+                                    tracing::warn!(name:"update_check_failed",target:"app.updater", "");
+                                } else {
+                                    tracing::info!(name:"update_checked",target:"app.updater", "");
+                                }
                                 let auto_dl = settings.snapshot().auto_download_update;
                                 if let Release::Available(ref info) = status
                                     && auto_dl
@@ -528,9 +533,11 @@ impl Releases {
                         {
                             match join_res {
                                 Ok(Ok(staged_exe)) => {
+                                    tracing::info!(name:"update_ready",target:"app.updater", "");
                                     tx.send_replace(Release::Ready { info, staged_exe });
                                 }
                                 Ok(Err(reason)) => {
+                                    tracing::warn!(name:"update_download_failed",target:"app.updater", "");
                                     tx.send_replace(Release::UpdateError { info, reason });
                                 }
                                 Err(_) => {

@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [0.6.85] - 2026-12-19
+
+- feat(app): 记录应用生命周期异常
+
+变更文件：新增 0、修改 11、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/src/instance.rs`
+- 修改 `crates/app/src/releases.rs`
+- 修改 `crates/app/src/settings.rs`
+- 修改 `crates/ui/Cargo.toml`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `"docs/02-\346\200\273\344\275\223\346\236\266\346\236\204.md"`
+- 修改 `src/main.rs`
+
 ## [0.6.84] - 2026-12-19
 
 - feat(app): 接入带字段白名单的异步滚动日志

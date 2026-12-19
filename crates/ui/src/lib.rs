@@ -178,8 +178,8 @@ fn launch(controller: Controller, feed: Feed, _seconds: Option<u64>, _exit_on_te
                                 });
                                 match task.await {
                                     Ok(window) => current = Some(window),
-                                    Err(e) => {
-                                        eprintln!("app.ui window: {e}");
+                                    Err(_) => {
+                                        tracing::error!(name:"window_open_failed",target:"app.ui", "");
                                         cx.update(|cx| cx.quit());
                                         break;
                                     }
