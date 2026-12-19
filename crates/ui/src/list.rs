@@ -66,7 +66,7 @@ impl StatusFilter {
                         TaskState::Queued | TaskState::Paused | TaskState::WaitingRetry
                     )
             }
-            Self::Completed => row.state() == TaskState::Completed && !abnormal,
+            Self::Completed => row.state() == TaskState::Completed,
             Self::Abnormal => abnormal,
         }
     }
@@ -114,6 +114,14 @@ impl Outcomes {
     }
 }
 
+fn history_matches(index: usize, completed: i64, local: LocalFile, now: i64) -> bool {
+    match index {
+        1..=3 => completed >= period_start(index, now),
+        4 => completed < period_start(3, now),
+        5 => local == LocalFile::Missing,
+        _ => true,
+    }
+}
 pub(super) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -141,6 +149,7 @@ pub struct TaskList {
     removed: HashSet<i64>,
     pub(super) query: String,
     status_filter: StatusFilter,
+    pub(super) history_filter: usize,
     freeze_sort: bool,
     dirty_order: bool,
 }
@@ -184,8 +193,13 @@ impl TaskList {
     pub(super) fn status_filter(&self) -> StatusFilter {
         self.status_filter
     }
+    pub(super) fn set_history_filter(&mut self, index: usize) {
+        self.history_filter = index;
+        self.rebuild()
+    }
     pub(super) fn set_status_filter(&mut self, filter: StatusFilter) {
         if self.status_filter != filter {
+            self.history_filter = 0;
             self.status_filter = filter;
             self.rebuild();
         }
@@ -204,6 +218,13 @@ impl TaskList {
     }
     fn matches(&self, row: &Row) -> bool {
         self.status_filter.matches(row)
+            && (self.status_filter != StatusFilter::Completed
+                || history_matches(
+                    self.history_filter,
+                    row.completed_at().unwrap_or_default(),
+                    row.local(),
+                    now_ms(),
+                ))
             && (self.query.is_empty() || row.name().to_lowercase().contains(&self.query))
     }
     fn rebuild(&mut self) {
@@ -215,11 +236,19 @@ impl TaskList {
             .map(Row::id)
             .collect();
         // 过滤后的隐藏行不能在稍后切回时悄悄参与批量操作。
-        self.marked.retain(|id| {
-            self.rows.get(id).is_some_and(|r| {
-                self.status_filter.matches(r) && r.name().to_lowercase().contains(&self.query)
-            })
-        });
+        if !self.marked.is_empty() {
+            self.marked = self
+                .visible
+                .iter()
+                .copied()
+                .filter(|id| self.marked.contains(id))
+                .collect();
+        }
+        if self.status_filter == StatusFilter::Completed {
+            self.visible
+                .sort_by_key(|id| std::cmp::Reverse((self.rows[id].completed_at(), *id)));
+            return;
+        }
         self.visible.sort_by_key(|id| {
             use TaskState::*;
             let order = match self.rows[id].state() {
@@ -442,6 +471,16 @@ mod tests {
         data.add(Completed, 123);
         assert_eq!(data.bytes, i64::MAX);
         assert_eq!(super::period_start(2, 7 * 86_400_000), 0);
+    }
+    #[test]
+    fn history_boundaries_do_not_overlap() {
+        use super::{LocalFile::*, history_matches};
+        let now = 31 * 86_400_000;
+        assert!(history_matches(3, 86_400_000, Normal, now));
+        assert!(!history_matches(4, 86_400_000, Normal, now));
+        assert!(history_matches(4, 86_399_999, Normal, now));
+        assert!(!history_matches(5, 0, Unavailable, now));
+        assert!(history_matches(5, 0, Missing, now));
     }
     #[test]
     fn large_byte_counts() {

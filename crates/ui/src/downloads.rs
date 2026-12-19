@@ -820,7 +820,10 @@ impl Shell {
                 d.list.query.clone(),
             )
         };
-        let show = hero::hero_fits_height(&self.pages, w.viewport_size().height / w.rem_size());
+        let list = &self.table.read(cx).delegate().list;
+        let history = list.status_filter() == list::StatusFilter::Completed;
+        let show = !history
+            && hero::hero_fits_height(&self.pages, w.viewport_size().height / w.rem_size());
         v_flex()
             .relative()
             .flex_1()
@@ -829,6 +832,78 @@ impl Shell {
             .pb_3()
             .gap_3()
             .when(show, |view| view.child(self.render_hero_band(&q, w, cx)))
+            .when(history, |view| {
+                view.child(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .justify_between()
+                        .text_xs()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(t::HISTORY_TITLE),
+                        )
+                        .child(
+                            TabBar::new("history-filter")
+                                .segmented()
+                                .small()
+                                .children(t::HISTORY_FILTERS)
+                                .selected_index(list.history_filter)
+                                .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                                    let selected = this.selected(cx).map(|r| r.id());
+                                    this.table.update(cx, |table, cx| {
+                                        table.delegate_mut().list.set_history_filter(*ix);
+                                        select(table, selected, cx);
+                                        cx.notify()
+                                    });
+                                    cx.notify()
+                                })),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .child(
+                                    Button::new("download-again")
+                                        .outline()
+                                        .small()
+                                        .label(t::DOWNLOAD_AGAIN)
+                                        .disabled(
+                                            selected.is_none()
+                                                || !list.marked.is_empty()
+                                                || !self.ready,
+                                        )
+                                        .on_click(cx.listener(|this, _, w, cx| {
+                                            if let Some(row) = this
+                                                .selected(cx)
+                                                .filter(|r| r.state() == TaskState::Completed)
+                                            {
+                                                this.draft.open_prefilled(
+                                                    row.url(),
+                                                    row.route_override(),
+                                                    w,
+                                                    cx,
+                                                );
+                                            }
+                                        })),
+                                )
+                                .child(
+                                    Button::new("clear-history")
+                                        .ghost()
+                                        .small()
+                                        .label(t::CLEAR_HISTORY)
+                                        .disabled(
+                                            !self.ready
+                                                || list.count() == 0
+                                                || !list.marked.is_empty(),
+                                        )
+                                        .on_click(cx.listener(|this, _, w, cx| {
+                                            this.clear_completed(w, cx)
+                                        })),
+                                ),
+                        ),
+                )
+            })
             .when_some(
                 t::space_warning(&self.controller.space_warnings()),
                 |v, message| {
@@ -1025,9 +1100,15 @@ impl Shell {
             return;
         }
         let ids = list.marked_rows().map(Row::id).collect();
-        self.confirm_records(ids, w, cx)
+        self.confirm_records(ids, false, w, cx)
     }
-    fn confirm_records(&mut self, ids: Vec<i64>, w: &mut Window, cx: &mut Context<Self>) {
+    fn confirm_records(
+        &mut self,
+        ids: Vec<i64>,
+        history: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if ids.is_empty() {
             return;
         }
@@ -1039,7 +1120,11 @@ impl Shell {
             kit::apply_overlay_surface(
                 alert
                     .title(t::remove_many(ids.len()))
-                    .description(t::RECORDS_ONLY)
+                    .description(if history {
+                        t::HISTORY_KEEP
+                    } else {
+                        t::RECORDS_ONLY
+                    })
                     .confirm()
                     .ok_text(t::REMOVE_RECORDS)
                     .cancel_text(t::CANCEL)
@@ -1050,9 +1135,13 @@ impl Shell {
                             }
                             let list = &this.table.read(cx).delegate().list;
                             // 确认框打开期间状态可能变化；只处理原集合与当前可见集合的交集。
-                            for id in ids.iter().copied() {
-                                if list.position(id).is_some()
-                                    && list.by_id(id).is_some_and(Row::can_remove)
+                            let requested: std::collections::HashSet<_> =
+                                ids.iter().copied().collect();
+                            for row in list.visible_rows() {
+                                let id = row.id();
+                                if requested.contains(&id)
+                                    && row.can_remove()
+                                    && (!history || row.state() == TaskState::Completed)
                                     && let Err(e) = this.controller.remove(id)
                                 {
                                     this.fault = Some(e);
@@ -1081,24 +1170,7 @@ impl Shell {
                 .map(Row::id)
                 .collect()
         };
-        let mut removed = 0usize;
-        for id in ids {
-            if let Err(e) = self.controller.remove(id) {
-                self.fault = Some(e);
-                break;
-            }
-            removed += 1;
-        }
-        if removed > 0 {
-            self.notify_toast(
-                w,
-                cx,
-                toast::ToastKind::Info,
-                t::TOAST_CLEARED_TITLE,
-                t::cleared_count(removed),
-            );
-        }
-        cx.notify();
+        self.confirm_records(ids, true, w, cx);
     }
 
     pub(super) fn remove_record(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -1726,6 +1798,10 @@ impl Shell {
         self.table.update(cx, |table, cx| {
             table.delegate_mut().loaded = true;
             if created {
+                table
+                    .delegate_mut()
+                    .list
+                    .set_status_filter(list::StatusFilter::All);
                 table.delegate_mut().list.filter(String::new())
             }
             table.delegate_mut().list.apply(event);

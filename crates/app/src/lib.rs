@@ -470,6 +470,10 @@ impl Row {
     pub fn retries(&self) -> u8 {
         self.record.retries
     }
+    /// 完成后文件复查只更新内存序号，末次提交时间即完成时间。
+    pub fn completed_at(&self) -> Option<i64> {
+        (self.state() == Completed).then_some(self.record.updated_at)
+    }
     pub fn created_at(&self) -> i64 {
         self.record.created_at
     }

@@ -22,7 +22,18 @@ pub const TOAST_RESET_PALETTE_TITLE: &str = "已恢复预设色板";
 pub const TOAST_ADDED_TITLE: &str = "已添加下载任务";
 pub const TOAST_COMPLETED_TITLE: &str = "下载完成";
 pub const TOAST_FAILED_TITLE: &str = "下载中断";
-pub const TOAST_CLEARED_TITLE: &str = "已清理完成记录";
+pub const HISTORY_FILTERS: [&str; 6] = [
+    "全部",
+    "近 24 小时",
+    "近 7 天",
+    "近 30 天",
+    "30 天前",
+    "文件丢失",
+];
+pub const HISTORY_TITLE: &str = "下载历史";
+pub const DOWNLOAD_AGAIN: &str = "重新下载…";
+pub const CLEAR_HISTORY: &str = "清理当前结果…";
+pub const HISTORY_KEEP: &str = "仅移除当前筛选结果中的已完成记录，保留本地文件。";
 pub const TOAST_DIR_UPDATED_TITLE: &str = "默认下载目录已更新";
 pub const TOAST_ROUTE_UPDATED_TITLE: &str = "已更新任务下载路线";
 pub const ROUTE_DIRECT: &str = "直连";
@@ -122,9 +133,6 @@ pub const NET_ERR_MIRROR_TARGET_REQUIRED: &str =
 pub const NET_ERR_MIRROR_URL: &str =
     "镜像地址格式无效，请使用不含用户名密码的 http:// 或 https:// 地址。";
 pub const NET_ERR_GENERIC: &str = "网络与镜像配置无效，请检查输入格式后重试。";
-pub fn cleared_count(n: usize) -> String {
-    format!("已移除 {n} 条已完成记录，本地文件保留在磁盘上。")
-}
 pub const QUICK_SETTINGS: &str = "外观与限速速调";
 pub const OPEN_FULL_SETTINGS: &str = "打开完整设置…";
 pub const DENSITY: &str = "表格密度";
@@ -174,7 +182,7 @@ pub const RESUME: &str = "继续";
 pub const PAUSE_ALL: &str = "全部暂停";
 pub const RESUME_ALL: &str = "全部继续";
 pub const OPEN_DOWNLOADS_DIR: &str = "打开默认下载目录";
-pub const CLEAR_COMPLETED: &str = "清理已完成记录";
+pub const CLEAR_COMPLETED: &str = "清理已完成记录…";
 pub const MORE_ACTIONS: &str = "更多操作";
 
 pub const DETAILS: &str = "任务详情";
