@@ -8,6 +8,10 @@ publish = false
 workspace = true
 
 [dependencies]
+time.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-appender.workspace = true
 rainfall_engine.workspace = true
 directories.workspace = true
 tokio = { workspace = true, features = ["net"] }

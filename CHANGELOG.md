@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+## [0.6.84] - 2026-12-19
+
+- feat(app): 接入带字段白名单的异步滚动日志
+
+变更文件：新增 1、修改 9、删除 0
+
+- 新增 `crates/app/src/logging.rs`
+- 修改 `AGENTS.md`
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/app/Cargo.toml`
+- 修改 `crates/app/src/lib.rs`
+- 修改 `"docs/01-\346\212\200\346\234\257\346\240\210.md"`
+- 修改 `src/main.rs`
+
 ## [0.6.83] - 2026-12-19
 
 - docs(adr): 确定进程级结构化诊断契约

@@ -3,6 +3,7 @@ pub mod brand;
 pub mod desktop;
 #[cfg(windows)]
 pub mod instance;
+pub mod logging;
 mod releases;
 mod settings;
 pub mod updater;

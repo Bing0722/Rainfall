@@ -3,13 +3,17 @@ members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.6.83"
+version = "0.6.84"
 edition = "2024"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
 [workspace.dependencies]
+time = { version = "0.3", features = ["parsing", "macros"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }
+tracing-appender = "0.2"
 tray-icon = { version = "0.28", default-features = false }
 rainfall_engine = { path = "crates/engine" }
 rainfall_app = { path = "crates/app" }
@@ -45,6 +49,7 @@ publish = false
 workspace = true
 
 [dependencies]
+tracing.workspace = true
 rainfall_ui.workspace = true
 rainfall_app.workspace = true
 rainfall_engine.workspace = true

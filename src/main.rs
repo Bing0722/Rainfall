@@ -12,6 +12,9 @@ fn main() -> std::io::Result<()> {
     let Some(instance) = rainfall_app::instance::Instance::acquire(directory.as_deref())? else {
         return Ok(());
     };
+    // 守卫跨越运行时退出和更新接力，最后排空诊断队列。
+    let _logs = rainfall_app::logging::init(directory.as_deref());
+    tracing::info!(name: "started", target: "app.startup", lite = cfg!(feature = "lite"));
     // 清理上一次自更新残留的 .old 可执行文件备份与旧暂存脚本（ADR-032）。
     rainfall_app::cleanup_stale_updates(directory.as_deref());
     let (session, controller, feed) = match directory {

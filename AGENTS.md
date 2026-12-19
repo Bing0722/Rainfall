@@ -54,7 +54,7 @@ Rainfall 是一个 Windows 桌面下载器：把一个 URL 变成稳定、可断
 | 任务库 | `rusqlite` + bundled SQLite，单线程持有连接 | 段与任务状态必须同一事务；不引入 ORM 或第二套连接池 |
 | Windows 托盘 | `tray-icon` 0.28 | 仅限 app 的通知区域桥接，窗口仍由 gpui-kit 管理 |
 | 更新检查 | `semver` + `reqwest` | 比较 GitHub 正式发布版本，仅提示 |
-| 配置 / 诊断 | `serde` / `serde_json`、`thiserror`、`tracing` | 低频设置与高频检查点分离；库保留类型化错误 |
+| 配置 / 诊断 | `serde` / `serde_json`、`thiserror`、`tracing` / `tracing-subscriber` / `tracing-appender` / `time` | 低频设置与高频检查点分离；库保留类型化错误 |
 | 完整性 | `sha2` | 仅在有可信整文件摘要时流式核验 |
 
 完整候选账本（体积来源、许可证、升级责任）见 [`docs/01-技术栈.md`](docs/01-技术栈.md)；新增或替换依赖必须同步那张表。
@@ -86,7 +86,7 @@ Rainfall/
 │  ├─ domain/              rainfall_domain    任务、分段、状态机、快照
 │  ├─ engine/              rainfall_engine    调度、探测、传输、写入顺序、文件删除、限速、重试、TaskStore
 │  ├─ storage/             rainfall_storage   SQLite 连接、迁移、批量事务
-│  ├─ app/                 rainfall_app       控制器、运行时生命周期、设置、Windows 托盘、通知、单实例
+│  ├─ app/                 rainfall_app       控制器、运行时生命周期、诊断日志、设置、Windows 托盘、通知、单实例
 │  └─ ui/                  rainfall_ui        GPUI 视图、表格委托、对话框、主题
 ├─ src/main.rs             装配：定义仓储适配、注入依赖、启动窗口
 ├─ tests/                  集成测试与脚本化 HTTP 服务、故障注入
