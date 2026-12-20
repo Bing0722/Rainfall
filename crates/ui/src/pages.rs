@@ -1,6 +1,5 @@
 use super::*;
 use component::{
-    Selectable,
     color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState},
     kbd::Kbd,
     popover::Popover,
@@ -15,6 +14,15 @@ pub(super) const SECTION_DOWNLOADS: usize = 1;
 pub(super) const SECTION_NETWORK: usize = 2;
 pub(super) const SECTION_SHORTCUTS: usize = 3;
 pub(super) const SECTION_UPDATES: usize = 4;
+
+/// 限制阅读宽度，缩放或小窗口时为点击遮罩留出空间。
+fn console_size(view: Size<Pixels>, rem: Pixels, maximized: bool) -> Size<Pixels> {
+    let (width, height) = if maximized { (68., 50.) } else { (64., 46.) };
+    size(
+        (view.width - rem * 3.).max(px(0.)).min(rem * width),
+        (view.height - rem * 3.).max(px(0.)).min(rem * height),
+    )
+}
 
 #[derive(Default)]
 pub(super) struct Pages {
@@ -315,13 +323,57 @@ impl NetworkEditor {
 
 impl Shell {
     pub(super) fn navigate(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if index == 2 {
+            if w.has_active_dialog(cx) {
+                return;
+            }
+            if self.ctrl_frozen {
+                let was_frozen = self.is_refresh_frozen();
+                self.ctrl_frozen = false;
+                self.sync_freeze_state(was_frozen, w, cx);
+            }
+            // 让 Dialog 管理遮罩、焦点栈与 Esc。底层页面及其选中项保持原样。
+            let shell = cx.weak_entity();
+            let indicator = gpui_kit::base::motion::TransitionState::<f32>::default();
+            w.open_dialog(cx, move |dialog, w, cx| {
+                let bounds = console_size(w.viewport_size(), w.rem_size(), w.is_maximized());
+                let dialog = kit::apply_overlay_surface(
+                    dialog
+                        .centered()
+                        .overlay_closable(true)
+                        .keyboard(true)
+                        .w(bounds.width)
+                        .h(bounds.height)
+                        .p_0()
+                        .overflow_hidden(),
+                    cx,
+                );
+                // 默认弹窗主体会整体滚动，使用独立内容容器将滚动限制到右侧表单。
+                let shell = shell.clone();
+                let indicator = indicator.clone();
+                dialog.content(move |content, w, cx| {
+                    let body = shell.update(cx, |this, cx| {
+                        // 同一次打开共享动效状态，连续点击时从当前显示位置转向。
+                        let offset = indicator
+                            .sample(
+                                this.pages.section as f32,
+                                gpui_kit::base::motion::Transition::new(
+                                    std::time::Duration::from_millis(180),
+                                ),
+                                w,
+                                cx,
+                            )
+                            .value;
+                        this.settings(offset, cx).into_any_element()
+                    });
+                    content.min_h_0().overflow_hidden().children(body.ok())
+                })
+            });
+            cx.notify();
+            return;
+        }
         self.pages.current = index;
         self.inspected_id = None;
-        if index == 2 && self.ctrl_frozen {
-            let was_frozen = self.is_refresh_frozen();
-            self.ctrl_frozen = false;
-            self.sync_freeze_state(was_frozen, w, cx);
-        }
         self.focus.focus(w, cx);
         cx.notify();
     }
@@ -1095,7 +1147,7 @@ impl Shell {
     }
 
     // 各卡片单独构建，避免调试版将整页控件的临时值堆在同一个栈帧内。
-    pub(super) fn settings(&self, w: &Window, cx: &Context<Self>) -> impl IntoElement {
+    fn settings(&self, offset: f32, cx: &Context<Self>) -> impl IntoElement {
         #[inline(never)]
         fn settings_card<E: IntoElement>(build: impl FnOnce() -> E) -> AnyElement {
             build().into_any_element()
@@ -1107,26 +1159,6 @@ impl Shell {
         let mono_family = theme.mono_font_family.clone();
         let section = self.pages.section;
         let prefs = self.controller.preferences();
-        // 宽屏或全屏（>= 1240px）自动展开双列等宽卡片，避免大窗下固定窄卡产生大片空白。
-        let wide = w.viewport_size().width >= px(1240.);
-        let two_col = |left: AnyElement, right: AnyElement| -> AnyElement {
-            if wide {
-                h_flex()
-                    .w_full()
-                    .items_start()
-                    .gap_4()
-                    .child(div().flex_1().min_w_0().child(left))
-                    .child(div().flex_1().min_w_0().child(right))
-                    .into_any_element()
-            } else {
-                v_flex()
-                    .w_full()
-                    .gap_4()
-                    .child(left)
-                    .child(right)
-                    .into_any_element()
-            }
-        };
         let limits = *cx.global::<Limits>();
         let row = move |label: &'static str, last: bool| {
             h_flex()
@@ -1155,66 +1187,123 @@ impl Shell {
         let active_seeds = seed_array(cx.global::<theme::Palette>().seeds);
         let has_custom_palette = prefs.palette.is_some();
 
-        h_flex()
+        let sections = [
+            (
+                SECTION_APPEARANCE,
+                "appearance",
+                Glyph::SunMoon,
+                t::APPEARANCE,
+            ),
+            (SECTION_DOWNLOADS, "transfer", Glyph::Gauge, t::DOWNLOADS),
+            (
+                SECTION_NETWORK,
+                "network",
+                Glyph::Network,
+                t::NETWORK_SETTINGS,
+            ),
+            (SECTION_SHORTCUTS, "keys", Glyph::Keyboard, t::SHORTCUTS),
+            (SECTION_UPDATES, "updates", Glyph::RotateCw, t::UPDATES),
+        ];
+        let form = v_flex()
             .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .child(
+                h_flex()
+                    .h_12()
+                    .flex_none()
+                    .items_center()
+                    .px_5()
+                    .border_b_1()
+                    .border_color(border)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(sections[section].3),
+            );
+        h_flex()
+            .size_full()
             .min_h_0()
+            .font(theme::ui_font(cx))
+            .text_base()
             .items_stretch()
             .child(
                 v_flex()
-                    .w_48()
+                    .w(rems(11.))
+                    .flex_none()
                     .h_full()
                     .p_3()
                     .gap_1()
                     .border_r_1()
                     .border_color(border)
                     .bg(theme.sidebar)
-                    .children(
-                        [
-                            (
-                                SECTION_APPEARANCE,
-                                "appearance",
-                                Glyph::SunMoon,
-                                t::APPEARANCE,
-                            ),
-                            (SECTION_DOWNLOADS, "transfer", Glyph::Gauge, t::DOWNLOADS),
-                            (
-                                SECTION_NETWORK,
-                                "network",
-                                Glyph::Network,
-                                t::NETWORK_SETTINGS,
-                            ),
-                            (SECTION_SHORTCUTS, "keys", Glyph::Keyboard, t::SHORTCUTS),
-                            (SECTION_UPDATES, "updates", Glyph::RotateCw, t::UPDATES),
-                        ]
-                        .map(|(keys, id, icon, label)| {
-                            // `Button::label` 内部默认居中；侧栏导航使用占满宽度的子行实现稳定左对齐。
-                            Button::new(id)
-                                .ghost()
-                                .h_8()
-                                .px_3()
-                                .accessibility_label(label)
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(Icon::new(icon).small())
-                                        .child(label),
-                                )
-                                .selected(keys == section)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.pages.section = keys;
-                                    cx.notify();
-                                }))
-                        }),
+                    .child(
+                        h_flex()
+                            .h_9()
+                            .px_3()
+                            .items_center()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t::PAGES[2]),
+                    )
+                    .child(
+                        v_flex()
+                            .relative()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .top(rems(offset * 2.25))
+                                    .h_8()
+                                    .rounded_md()
+                                    .bg(theme.sidebar_accent)
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .left_0()
+                                            .top_2()
+                                            .h_4()
+                                            .w_1()
+                                            .rounded_full()
+                                            .bg(theme.primary),
+                                    ),
+                            )
+                            .children(sections.map(|(keys, id, icon, label)| {
+                                // `Button::label` 内部默认居中；侧栏导航使用占满宽度的子行实现稳定左对齐。
+                                Button::new(id)
+                                    .ghost()
+                                    .h_8()
+                                    .px_3()
+                                    .accessibility_label(label)
+                                    .child(
+                                        h_flex()
+                                            .w_full()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(Icon::new(icon).small())
+                                            .child(label),
+                                    )
+                                    .when(keys == section, |button| {
+                                        button
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.sidebar_accent_foreground)
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.pages.set_section(keys);
+                                        cx.notify();
+                                    }))
+                            })),
                     ),
             )
             .child(
-                div().flex_1().min_w_0().h_full().overflow_hidden().child(
+                form.child(
                     v_flex()
-                        .id("settings-content")
-                        .size_full()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
                         .overflow_y_scrollbar()
+                        // 滚动句柄由包装层持有，避免长表单的偏移传给下一个分区。
+                        .id(("settings-content", section))
                         .p_5()
                         .gap_4()
                         .when(self.controller.settings_failed(), |view| {
@@ -1577,7 +1666,7 @@ impl Shell {
                                             }),
                                     )
                             });
-                            view.child(two_col(basic_card, palette_card))
+                            view.child(basic_card).child(palette_card)
                         })
                         .when(section == SECTION_DOWNLOADS, |view| {
                             let all_controls = limits.controls();
@@ -1760,7 +1849,7 @@ impl Shell {
                                     )
                             });
 
-                            view.child(two_col(transfer_card, behavior_card))
+                            view.child(transfer_card).child(behavior_card)
                         })
                         .when(section == SECTION_NETWORK, |view| {
                             let net = &prefs.network;
@@ -2384,11 +2473,6 @@ impl Shell {
                                             .into_any_element()
                                     })
                             });
-                            let right_col = v_flex()
-                                .w_full()
-                                .gap_4()
-                                .child(mirror_card)
-                                .child(tester_card);
                             view.when_some(self.network.error, |v, msg| {
                                 v.child(kit::StatusBanner::new(
                                     kit::Tone::Danger,
@@ -2396,36 +2480,17 @@ impl Shell {
                                     msg,
                                 ))
                             })
-                            .child(two_col(proxy_card, right_col.into_any_element()))
+                            .child(proxy_card)
+                            .child(mirror_card)
+                            .child(tester_card)
                         })
                         .when(section == SECTION_SHORTCUTS, |view| {
-                            if wide {
-                                let mid = t::KEYS.len().div_ceil(2);
-                                let (left_keys, right_keys) = t::KEYS.split_at(mid);
-                                let build_card = |slice: &[(&'static str, &'static str)]| {
-                                    let len = slice.len();
-                                    hero::whisper_card(cx).w_full().px_4().py_1().children(
-                                        slice.iter().copied().enumerate().map(
-                                            |(ix, (label, keys))| {
-                                                row(label, ix + 1 == len)
-                                                    .child(Kbd::label(keys).outline())
-                                            },
-                                        ),
-                                    )
-                                };
-                                view.child(two_col(
-                                    build_card(left_keys).into_any_element(),
-                                    build_card(right_keys).into_any_element(),
-                                ))
-                            } else {
-                                let total = t::KEYS.len();
-                                view.child(hero::whisper_card(cx).w_full().px_4().py_1().children(
-                                    t::KEYS.into_iter().enumerate().map(|(ix, (label, keys))| {
-                                        row(label, ix + 1 == total)
-                                            .child(Kbd::label(keys).outline())
-                                    }),
-                                ))
-                            }
+                            let total = t::KEYS.len();
+                            view.child(hero::whisper_card(cx).w_full().px_4().py_1().children(
+                                t::KEYS.into_iter().enumerate().map(|(ix, (label, keys))| {
+                                    row(label, ix + 1 == total).child(Kbd::label(keys).outline())
+                                }),
+                            ))
                         })
                         .when(section == SECTION_UPDATES, |view| {
                             let status = self.controller.release();
@@ -2599,7 +2664,7 @@ impl Shell {
                                         ),
                                     )
                             });
-                            view.child(two_col(release_card, policy_card))
+                            view.child(release_card).child(policy_card)
                         }),
                 ),
             )
@@ -2706,6 +2771,22 @@ mod tests {
     use super::{
         Limits, MirrorKind, NetworkPolicy, Pages, ensure_mirror_mut, map_network_error, t,
     };
+
+    #[test]
+    fn console_stays_compact_and_leaves_overlay_visible() {
+        use super::{console_size, px, size};
+        let large = size(px(2400.), px(1400.));
+        let small = size(px(900.), px(560.));
+        assert_eq!(
+            console_size(large, px(14.), false),
+            size(px(896.), px(644.))
+        );
+        assert_eq!(console_size(large, px(14.), true), size(px(952.), px(700.)));
+        assert_eq!(
+            console_size(small, px(16.), false),
+            size(px(852.), px(512.))
+        );
+    }
 
     #[test]
     fn maps_network_validation_errors_to_clear_chinese_copy() {

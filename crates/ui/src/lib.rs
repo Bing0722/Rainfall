@@ -748,7 +748,7 @@ impl Render for Shell {
                     && !event.modifiers.alt
                     && !event.modifiers.shift
                     && !event.modifiers.platform
-                    && this.pages.current != 2;
+                    && !w.has_active_dialog(cx);
                 if this.ctrl_frozen != hold_ctrl {
                     let was_frozen = this.is_refresh_frozen();
                     this.ctrl_frozen = hold_ctrl;
@@ -855,7 +855,6 @@ impl Render for Shell {
             })
             .child(match self.pages.current {
                 1 => self.statistics(window, cx).into_any_element(),
-                2 => self.settings(window, cx).into_any_element(),
                 _ => self.downloads(window, cx).into_any_element(),
             })
             .child(self.render_footer(cx))
