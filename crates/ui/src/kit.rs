@@ -17,7 +17,7 @@ use gpui_kit::{
     assets::IconName as Glyph,
     component::{
         ActiveTheme as _, Icon, Sizable as _, h_flex, hover_card::HoverCard, input::Input,
-        shimmer::ShimmerText, switch::Switch, tag::Tag, v_flex,
+        shimmer::ShimmerText, switch::Switch, tab::TabBar, tag::Tag, v_flex,
     },
     div, linear_color_stop, linear_gradient, point,
     prelude::FluentBuilder as _,
@@ -25,6 +25,22 @@ use gpui_kit::{
 };
 use rainfall_app::{RouteOverride, RouteTrace, RouteTransport};
 use std::time::Duration;
+
+/// 下载与统计共用副栏，避免右侧命令或说明文字改变筛选器和内容区的起点。
+pub(super) fn page_toolbar() -> Div {
+    h_flex()
+        .px_5()
+        .h_9()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .gap_4()
+}
+
+/// 导航、筛选和表单共用尺寸，选中状态与稳定 ID 仍由各自视图管理。
+pub(super) fn segmented(id: impl Into<ElementId>) -> TabBar {
+    TabBar::new(id).segmented().small()
+}
 
 /// 语义色调（严格与用户自定义 `accent` 解耦，状态色永远跟随语义）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -111,6 +127,7 @@ pub fn apply_elevated_surface<S: gpui_kit::Styled>(el: S, cx: &App) -> S {
 pub fn styled_input(input: Input, cx: &App) -> Input {
     let palette = cx.global::<Palette>();
     input
+        .small()
         .bg(palette.input_bg)
         .rounded(palette.control_radius)
         .shadow_none()

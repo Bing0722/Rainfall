@@ -614,9 +614,7 @@ impl Shell {
                 )
                 .child(group(
                     t::THEME,
-                    TabBar::new("quick-theme")
-                        .segmented()
-                        .small()
+                    kit::segmented("quick-theme")
                         .children(t::THEMES)
                         .selected_index(theme_ix)
                         .on_click(move |ix: &usize, w, cx| {
@@ -636,9 +634,7 @@ impl Shell {
                 ))
                 .child(group(
                     t::BACKDROP,
-                    TabBar::new("quick-backdrop")
-                        .segmented()
-                        .small()
+                    kit::segmented("quick-backdrop")
                         .children(t::BACKDROPS)
                         .selected_index(backdrop_ix)
                         .on_click(move |ix: &usize, w, cx| {
@@ -654,9 +650,7 @@ impl Shell {
                 ))
                 .child(group(
                     t::DENSITY,
-                    TabBar::new("quick-density")
-                        .segmented()
-                        .small()
+                    kit::segmented("quick-density")
                         .children(t::DENSITIES)
                         .selected_index(density_ix)
                         .on_click(move |ix: &usize, _, cx| {
@@ -671,9 +665,7 @@ impl Shell {
                 ))
                 .child(group(
                     t::LIST_STYLE,
-                    TabBar::new("quick-list-style")
-                        .segmented()
-                        .small()
+                    kit::segmented("quick-list-style")
                         .children(t::LIST_STYLES)
                         .selected_index(list_style_ix)
                         .on_click(move |ix: &usize, _, cx| {
@@ -688,9 +680,7 @@ impl Shell {
                 ))
                 .child(group(
                     t::OVERVIEW,
-                    TabBar::new("quick-overview")
-                        .segmented()
-                        .small()
+                    kit::segmented("quick-overview")
                         .children(t::MODES)
                         .selected_index(overview_ix)
                         .on_click(move |ix: &usize, _, cx| {
@@ -705,9 +695,7 @@ impl Shell {
                 ))
                 .child(group(
                     t::GLOBAL_RATE,
-                    TabBar::new("quick-speed")
-                        .segmented()
-                        .small()
+                    kit::segmented("quick-speed")
                         .children(t::RATE_OPTIONS)
                         .selected_index(speed_ix)
                         .on_click(move |ix: &usize, _, cx| {
@@ -729,7 +717,6 @@ impl Shell {
                         Button::new("quick-open-settings")
                             .ghost()
                             .small()
-                            .h_8()
                             .w_full()
                             .label(t::OPEN_FULL_SETTINGS)
                             .on_click(move |_, w, cx| {
@@ -745,16 +732,9 @@ impl Shell {
 
     pub(super) fn statistics_subbar(&self, cx: &Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
-        h_flex()
-            .px_5()
-            .h_9()
-            .flex_none()
-            .justify_between()
-            .gap_4()
+        kit::page_toolbar()
             .child(
-                TabBar::new("stats-range")
-                    .segmented()
-                    .small()
+                kit::segmented("stats-range")
                     .children(t::RANGES)
                     .selected_index(self.pages.range)
                     .on_click(cx.listener(|this, index: &usize, _, cx| {
@@ -819,9 +799,7 @@ impl Shell {
                             bar.child(div().text_color(muted).child(t::OUTCOME_HELP))
                         })
                         .child(
-                            TabBar::new("outcome-period")
-                                .segmented()
-                                .small()
+                            kit::segmented("outcome-period")
                                 .children(t::PERIODS)
                                 .selected_index(self.pages.outcome_period)
                                 .on_click(cx.listener(|this, i: &usize, _, cx| {
@@ -1325,9 +1303,7 @@ impl Shell {
                                     .py_1()
                                     .child(
                                         row(t::THEME, false).child(
-                                            TabBar::new("theme")
-                                                .segmented()
-                                                .small()
+                                            kit::segmented("theme")
                                                 .children(t::THEMES)
                                                 .selected_index(self.pages.theme)
                                                 .on_click(cx.listener(|this, i: &usize, w, cx| {
@@ -1348,9 +1324,7 @@ impl Shell {
                                     )
                                     .child(
                                         row(t::BACKDROP, false).child(
-                                            TabBar::new("backdrop")
-                                                .segmented()
-                                                .small()
+                                            kit::segmented("backdrop")
                                                 .children(t::BACKDROPS)
                                                 .selected_index(self.pages.backdrop)
                                                 .on_click(cx.listener(|this, i: &usize, w, cx| {
@@ -1367,9 +1341,7 @@ impl Shell {
                                     )
                                     .child(
                                         row(t::UI_SCALE, false).child(
-                                            TabBar::new("ui-scale")
-                                                .segmented()
-                                                .small()
+                                            kit::segmented("ui-scale")
                                                 .children(t::SCALE_OPTIONS)
                                                 .selected_index(scale_ix)
                                                 .on_click(cx.listener(|this, i: &usize, w, cx| {
@@ -1386,9 +1358,7 @@ impl Shell {
                                     )
                                     .child(
                                         row(t::BASE_FONT_SIZE, false).child(
-                                            TabBar::new("base-font-size")
-                                                .segmented()
-                                                .small()
+                                            kit::segmented("base-font-size")
                                                 .children(t::FONT_SIZE_OPTIONS)
                                                 .selected_index(font_ix)
                                                 .on_click(cx.listener(|this, i: &usize, w, cx| {
@@ -1405,9 +1375,7 @@ impl Shell {
                                     )
                                     .child(
                                         row(t::DENSITY, false).child(
-                                            TabBar::new("density")
-                                                .segmented()
-                                                .small()
+                                            kit::segmented("density")
                                                 .children(t::DENSITIES)
                                                 .selected_index(self.pages.density)
                                                 .on_click(cx.listener(|this, i: &usize, _, cx| {
@@ -1419,9 +1387,7 @@ impl Shell {
                                     )
                                     .child(
                                         row(t::LIST_STYLE, false).child(
-                                            TabBar::new("list-style")
-                                                .segmented()
-                                                .small()
+                                            kit::segmented("list-style")
                                                 .children(t::LIST_STYLES)
                                                 .selected_index(self.pages.list_style)
                                                 .on_click(cx.listener(|this, i: &usize, _, cx| {
@@ -1434,9 +1400,7 @@ impl Shell {
                                     )
                                     .child(
                                         row(t::OVERVIEW, false).child(
-                                            TabBar::new("overview")
-                                                .segmented()
-                                                .small()
+                                            kit::segmented("overview")
                                                 .children(t::MODES)
                                                 .selected_index(self.pages.overview)
                                                 .on_click(cx.listener(|this, i: &usize, _, cx| {
@@ -1448,9 +1412,7 @@ impl Shell {
                                     )
                                     .child(
                                         row(t::REFRESH_RATE_LABEL, false).child(
-                                            TabBar::new("refresh-rate")
-                                                .segmented()
-                                                .small()
+                                            kit::segmented("refresh-rate")
                                                 .children(t::REFRESH_OPTIONS)
                                                 .selected_index(refresh_ix)
                                                 .on_click(cx.listener(|this, i: &usize, _, cx| {
@@ -1466,9 +1428,7 @@ impl Shell {
                                             h_flex()
                                                 .gap_2()
                                                 .child(
-                                                    TabBar::new("toast-placement")
-                                                        .segmented()
-                                                        .small()
+                                                    kit::segmented("toast-placement")
                                                         .children(t::TOAST_PLACEMENTS)
                                                         .selected_index(self.pages.toast_placement)
                                                         .on_click(cx.listener(
@@ -1490,7 +1450,6 @@ impl Shell {
                                                     Button::new("test-toast")
                                                         .outline()
                                                         .small()
-                                                        .h_8()
                                                         .px_3()
                                                         .label(t::TEST_TOAST)
                                                         .on_click(cx.listener(|this, _, w, cx| {
@@ -1608,9 +1567,7 @@ impl Shell {
                                                             .child(kit::styled_input(
                                                                 Input::new(
                                                                     &self.customizer.code_input,
-                                                                )
-                                                                .small()
-                                                                .h_8(),
+                                                                ),
                                                                 cx,
                                                             )),
                                                     )
@@ -1618,7 +1575,6 @@ impl Shell {
                                                         Button::new("apply-share-code")
                                                             .outline()
                                                             .small()
-                                                            .h_8()
                                                             .px_3()
                                                             .label(t::APPLY_CODE)
                                                             .on_click(cx.listener(
@@ -1631,7 +1587,6 @@ impl Shell {
                                                         Button::new("copy-share-code")
                                                             .ghost()
                                                             .small()
-                                                            .h_8()
                                                             .px_3()
                                                             .label(t::COPY_CODE)
                                                             .on_click(cx.listener(
@@ -1681,9 +1636,7 @@ impl Shell {
                                     transfer_controls.into_iter().enumerate().map(
                                         |(c_ix, (key, label, choices, index))| {
                                             row(label, c_ix == transfer_last).child(
-                                                TabBar::new(key)
-                                                    .segmented()
-                                                    .small()
+                                                kit::segmented(key)
                                                     .children(choices.iter().copied())
                                                     .selected_index(index)
                                                     .on_click(cx.listener(
@@ -1732,7 +1685,6 @@ impl Shell {
                                                                 Button::new("reset-directory")
                                                                     .ghost()
                                                                     .small()
-                                                                    .h_8()
                                                                     .px_2p5()
                                                                     .label(t::SYSTEM_DIR)
                                                                     .disabled(
@@ -1753,7 +1705,6 @@ impl Shell {
                                                                 Button::new("choose-directory")
                                                                     .outline()
                                                                     .small()
-                                                                    .h_8()
                                                                     .px_3()
                                                                     .label(t::BROWSE)
                                                                     .on_click(cx.listener(
@@ -1777,9 +1728,7 @@ impl Shell {
                                     .children(close_controls.into_iter().map(
                                         |(key, label, choices, index)| {
                                             row(label, false).child(
-                                                TabBar::new(key)
-                                                    .segmented()
-                                                    .small()
+                                                kit::segmented(key)
                                                     .children(choices.iter().copied())
                                                     .selected_index(index)
                                                     .on_click(cx.listener(
@@ -1804,9 +1753,7 @@ impl Shell {
                                     ))
                                     .child(
                                         row(t::COMPLETION, false).child(
-                                            TabBar::new("completion-action")
-                                                .segmented()
-                                                .small()
+                                            kit::segmented("completion-action")
                                                 .children(t::COMPLETION_OPTIONS)
                                                 .selected_index(prefs.completion)
                                                 .on_click(cx.listener(|this, i: &usize, _, cx| {
@@ -1818,9 +1765,7 @@ impl Shell {
                                     )
                                     .child(
                                         row(t::CLASSIFY, false).child(
-                                            TabBar::new("classify")
-                                                .segmented()
-                                                .small()
+                                            kit::segmented("classify")
                                                 .children(t::AUTO_OPTIONS)
                                                 .selected_index(usize::from(prefs.classify))
                                                 .on_click(cx.listener(|this, i: &usize, _, cx| {
@@ -1832,9 +1777,7 @@ impl Shell {
                                     )
                                     .child(
                                         row(t::CLIPBOARD_MONITOR, true).child(
-                                            TabBar::new("clipboard-monitor")
-                                                .segmented()
-                                                .small()
+                                            kit::segmented("clipboard-monitor")
                                                 .children(t::AUTO_OPTIONS)
                                                 .selected_index(usize::from(
                                                     prefs.clipboard_monitor,
@@ -1921,9 +1864,7 @@ impl Shell {
                                     )
                                     .child(
                                         row(t::NET_PROXY_MODE, false).child(
-                                            TabBar::new("net-proxy-mode")
-                                                .segmented()
-                                                .small()
+                                            kit::segmented("net-proxy-mode")
                                                 .children(t::NET_PROXY_MODES)
                                                 .selected_index(
                                                     self.network.proxy_mode_draft.index(),
@@ -1964,9 +1905,7 @@ impl Shell {
                                                                 .child(kit::styled_input(
                                                                     Input::new(
                                                                         &self.network.proxy_input,
-                                                                    )
-                                                                    .small()
-                                                                    .h_8(),
+                                                                    ),
                                                                     cx,
                                                                 )),
                                                         )
@@ -1974,7 +1913,6 @@ impl Shell {
                                                             Button::new("net-apply-proxy")
                                                                 .outline()
                                                                 .small()
-                                                                .h_8()
                                                                 .px_3()
                                                                 .label(t::NET_APPLY)
                                                                 .on_click(cx.listener(
@@ -2007,9 +1945,7 @@ impl Shell {
                                                     .gap_3()
                                                     .child(t::NET_SPLIT_MODE)
                                                     .child(
-                                                        TabBar::new("net-split-mode")
-                                                            .segmented()
-                                                            .small()
+                                                        kit::segmented("net-split-mode")
                                                             .children(t::NET_SPLIT_MODES)
                                                             .selected_index(net.split_mode.index())
                                                             .on_click(cx.listener(
@@ -2092,9 +2028,7 @@ impl Shell {
                                                                     &self
                                                                         .network
                                                                         .direct_rules_input,
-                                                                )
-                                                                .small()
-                                                                .h_8(),
+                                                                ),
                                                                 cx,
                                                             )),
                                                     ),
@@ -2115,9 +2049,7 @@ impl Shell {
                                                             .child(kit::styled_input(
                                                                 Input::new(
                                                                     &self.network.proxy_rules_input,
-                                                                )
-                                                                .small()
-                                                                .h_8(),
+                                                                ),
                                                                 cx,
                                                             )),
                                                     ),
@@ -2127,7 +2059,6 @@ impl Shell {
                                                     Button::new("net-save-rules")
                                                         .outline()
                                                         .small()
-                                                        .h_8()
                                                         .px_3()
                                                         .label(t::NET_SAVE_RULES)
                                                         .on_click(cx.listener(|this, _, w, cx| {
@@ -2218,9 +2149,7 @@ impl Shell {
                                                             .child(kit::styled_input(
                                                                 Input::new(
                                                                     &self.network.hf_mirror_input,
-                                                                )
-                                                                .small()
-                                                                .h_8(),
+                                                                ),
                                                                 cx,
                                                             )),
                                                     )
@@ -2228,7 +2157,6 @@ impl Shell {
                                                         Button::new("net-save-hf-mirror")
                                                             .outline()
                                                             .small()
-                                                            .h_8()
                                                             .px_3()
                                                             .label(t::NET_APPLY)
                                                             .on_click(cx.listener(
@@ -2299,9 +2227,7 @@ impl Shell {
                                                             .child(kit::styled_input(
                                                                 Input::new(
                                                                     &self.network.gh_mirror_input,
-                                                                )
-                                                                .small()
-                                                                .h_8(),
+                                                                ),
                                                                 cx,
                                                             )),
                                                     )
@@ -2309,7 +2235,6 @@ impl Shell {
                                                         Button::new("net-save-gh-mirror")
                                                             .outline()
                                                             .small()
-                                                            .h_8()
                                                             .px_3()
                                                             .label(t::NET_APPLY)
                                                             .on_click(cx.listener(
@@ -2383,8 +2308,6 @@ impl Shell {
                                         div().font_family(mono_family.clone()).child(
                                             kit::styled_input(
                                                 Input::new(&self.network.probe_url_input)
-                                                    .small()
-                                                    .h_8()
                                                     .cleanable(true),
                                                 cx,
                                             ),
@@ -2552,7 +2475,6 @@ impl Shell {
                                             .child(
                                                 Button::new("check-release")
                                                     .small()
-                                                    .h_8()
                                                     .px_3()
                                                     .label(t::CHECK_NOW)
                                                     .disabled(
@@ -2608,7 +2530,6 @@ impl Shell {
                                                                     .when(ready, |b| b.primary())
                                                                     .when(!ready, |b| b.outline())
                                                                     .small()
-                                                                    .h_8()
                                                                     .px_3()
                                                                     .icon(
                                                                         Icon::new(Glyph::ArrowUp)
@@ -2635,9 +2556,7 @@ impl Shell {
                                     .py_1()
                                     .child(
                                         row(t::AUTO_CHECK, false).child(
-                                            TabBar::new("automatic")
-                                                .segmented()
-                                                .small()
+                                            kit::segmented("automatic")
                                                 .children(t::AUTO_OPTIONS)
                                                 .selected_index(usize::from(prefs.automatic))
                                                 .on_click(cx.listener(|this, i: &usize, _, cx| {
@@ -2649,9 +2568,7 @@ impl Shell {
                                     )
                                     .child(
                                         row(t::UPDATE_AUTO_DOWNLOAD, true).child(
-                                            TabBar::new("auto-download-update")
-                                                .segmented()
-                                                .small()
+                                            kit::segmented("auto-download-update")
                                                 .children(t::AUTO_OPTIONS)
                                                 .selected_index(usize::from(
                                                     prefs.auto_download_update,

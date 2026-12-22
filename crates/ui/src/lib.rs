@@ -26,7 +26,6 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         h_flex,
         input::{Input, InputEvent, InputState},
-        tab::TabBar,
         table::{Column, DataTable, TableDelegate, TableEvent, TableState},
         v_flex,
     },
@@ -594,9 +593,7 @@ impl Shell {
                         }),
                 )
                 .child(
-                    TabBar::new("main-navigation")
-                        .segmented()
-                        .small()
+                    kit::segmented("main-navigation")
                         .flex_none()
                         .selected_index(self.pages.current)
                         .children(t::PAGES)
@@ -613,8 +610,6 @@ impl Shell {
                         .child(
                             div().w(rems(13.5)).min_w_0().child(kit::styled_input(
                                 Input::new(&self.search)
-                                    .small()
-                                    .h_8()
                                     .cleanable(true)
                                     .prefix(Icon::new(Glyph::Search).xsmall().text_color(muted))
                                     .suffix(
@@ -831,13 +826,7 @@ impl Render for Shell {
             .child(self.render_header(&q, cx))
             .when(self.pages.current == 0, |shell| {
                 shell.child(
-                    h_flex()
-                        .px_5()
-                        .h_11()
-                        .flex_none()
-                        .items_center()
-                        .justify_between()
-                        .gap_4()
+                    kit::page_toolbar()
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, w, cx| {

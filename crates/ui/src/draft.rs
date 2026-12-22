@@ -220,9 +220,7 @@ impl Draft {
                                             .child(t::ROUTE_LABEL),
                                     )
                                     .child(
-                                        TabBar::new("draft-route-override")
-                                            .segmented()
-                                            .small()
+                                        kit::segmented("draft-route-override")
                                             .children(t::ROUTE_OVERRIDE_SHORT)
                                             .selected_index(route_mode.index())
                                             .on_click(move |ix: &usize, w, _| {
@@ -271,9 +269,7 @@ impl Draft {
                             .text_xs()
                             .child(t::PRIORITY)
                             .child(
-                                TabBar::new("draft-priority")
-                                    .segmented()
-                                    .small()
+                                kit::segmented("draft-priority")
                                     .children(t::PRIORITIES)
                                     .selected_index(priority.get())
                                     .on_click(move |ix: &usize, w, _| {

@@ -600,9 +600,7 @@ impl Shell {
                 f.label().to_owned()
             }
         });
-        TabBar::new("status-filter")
-            .segmented()
-            .small()
+        kit::segmented("status-filter")
             .selected_index(active_ix)
             .children(labels)
             .on_click(cx.listener(|this, ix: &usize, _, cx| {
@@ -681,9 +679,7 @@ impl Shell {
             .child(
                 Button::new("new")
                     .small()
-                    .h_8()
                     .when(!icon_only_new, |b| b.px_3().label(t::NEW))
-                    .when(icon_only_new, |b| b.w_8())
                     .icon(Icon::new(Glyph::Plus).small())
                     .accessibility_label(t::NEW)
                     .tooltip(t::NEW_HINT)
@@ -694,9 +690,7 @@ impl Shell {
                 Button::new("pause")
                     .ghost()
                     .small()
-                    .h_8()
                     .when(!icon_only_secondary, |b| b.px_2p5().label(t::PAUSE))
-                    .when(icon_only_secondary, |b| b.w_8())
                     .icon(Icon::new(Glyph::Pause).small())
                     .accessibility_label(t::PAUSE)
                     .tooltip(t::CONTROLS)
@@ -707,11 +701,9 @@ impl Shell {
                 Button::new("resume")
                     .ghost()
                     .small()
-                    .h_8()
                     .when(!icon_only_secondary, |b| {
                         b.px_2p5().label(avail.resume_label)
                     })
-                    .when(icon_only_secondary, |b| b.w_8())
                     .icon(Icon::new(Glyph::Play).small())
                     .accessibility_label(avail.resume_label)
                     .tooltip(t::CONTROLS)
@@ -722,9 +714,7 @@ impl Shell {
                 Button::new("remove")
                     .ghost()
                     .small()
-                    .h_8()
                     .when(!icon_only_secondary, |b| b.px_2p5().label(t::REMOVE))
-                    .when(icon_only_secondary, |b| b.w_8())
                     .icon(Icon::new(Glyph::Trash).small())
                     .accessibility_label(t::REMOVE)
                     .disabled(!avail.remove)
@@ -734,8 +724,6 @@ impl Shell {
                 Button::new("more-actions")
                     .ghost()
                     .small()
-                    .h_8()
-                    .w_8()
                     .icon(Icon::new(Glyph::Ellipsis).small())
                     .accessibility_label(t::MORE_ACTIONS)
                     .tooltip(t::MORE_ACTIONS)
@@ -845,9 +833,7 @@ impl Shell {
                                 .child(t::HISTORY_TITLE),
                         )
                         .child(
-                            TabBar::new("history-filter")
-                                .segmented()
-                                .small()
+                            kit::segmented("history-filter")
                                 .children(t::HISTORY_FILTERS)
                                 .selected_index(list.history_filter)
                                 .on_click(cx.listener(|this, ix: &usize, _, cx| {

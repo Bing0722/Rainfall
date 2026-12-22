@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [0.6.107] - 2026-12-22
+
+- fix(ui): 统一全局控件尺寸与页面副栏对齐
+
+变更文件：新增 0、修改 12、删除 0
+
+- 修改 `CHANGELOG.md`
+- 修改 `Cargo.lock`
+- 修改 `Cargo.toml`
+- 修改 `VERSION`
+- 修改 `crates/ui/src/downloads.rs`
+- 修改 `crates/ui/src/draft.rs`
+- 修改 `crates/ui/src/inspector.rs`
+- 修改 `crates/ui/src/intake.rs`
+- 修改 `crates/ui/src/kit.rs`
+- 修改 `crates/ui/src/lib.rs`
+- 修改 `crates/ui/src/pages.rs`
+- 修改 `"docs/05-\347\225\214\351\235\242\350\256\276\350\256\241.md"`
+
 ## [0.6.106] - 2026-12-20
 
 - feat(ui): 将设置改为带平滑导航的居中中控台

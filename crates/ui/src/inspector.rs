@@ -17,7 +17,6 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         h_flex,
         scroll::ScrollableElement as _,
-        tab::TabBar,
         v_flex,
     },
     div,
@@ -578,9 +577,7 @@ impl Shell {
                                                 .child(t::ROUTE_OVERRIDE_LABEL),
                                         )
                                         .child(if avail.set_route {
-                                            TabBar::new(("insp-route-override", id as u64))
-                                                .segmented()
-                                                .small()
+                                            kit::segmented(("insp-route-override", id as u64))
                                                 .children(t::ROUTE_OVERRIDE_SHORT)
                                                 .selected_index(route_override.index())
                                                 .on_click(cx.listener(
@@ -610,9 +607,7 @@ impl Shell {
                                             .text_xs()
                                             .child(t::PRIORITY)
                                             .child(
-                                                TabBar::new(("task-priority", id as u64))
-                                                    .segmented()
-                                                    .small()
+                                                kit::segmented(("task-priority", id as u64))
                                                     .children(t::PRIORITIES)
                                                     .selected_index(
                                                         t::PRIORITY_VALUES
@@ -638,9 +633,7 @@ impl Shell {
                                 .when(avail.configure, |section| {
                                     section.child(
                                         v_flex().gap_1().text_xs().child(t::TASK_RATE).child(
-                                            TabBar::new(("task-rate", id as u64))
-                                                .segmented()
-                                                .small()
+                                            kit::segmented(("task-rate", id as u64))
                                                 .children(t::TASK_RATES)
                                                 .selected_index(
                                                     rainfall_app::RATES
