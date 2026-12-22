@@ -131,24 +131,132 @@ pub(super) fn render_segmented_bar(row: &Row, tall: bool, cx: &App) -> AnyElemen
         .into_any_element()
 }
 
-fn task_check(shell: WeakEntity<Shell>, id: i64, checked: bool) -> impl IntoElement {
-    component::checkbox::Checkbox::new(("mark-task", id as u64))
-        .checked(checked)
-        .accessibility_label(t::MARK)
-        .on_change(move |on, _, cx| {
-            let _ = shell.update(cx, |this, cx| {
-                this.table.update(cx, |table, cx| {
-                    let list = &mut table.delegate_mut().list;
-                    if *on && list.position(id).is_some() {
-                        list.marked.insert(id);
+/// 手势由外壳持有，虚拟行滚出后也能继续。释放手势会取消尚未触发的长按。
+pub(super) struct MarkGesture {
+    last: i64,
+    dragging: bool,
+    _hold: Task<()>,
+}
+
+impl Shell {
+    fn begin_mark(&mut self, id: i64, w: &Window, cx: &mut Context<Self>) {
+        let window = w.window_handle();
+        let hold = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(300))
+                .await;
+            let _ = window.update(cx, |_, w, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if w.is_window_active() && !w.has_active_dialog(cx) {
+                        this.extend_mark(id, true, cx);
                     } else {
-                        list.marked.remove(&id);
+                        this.mark_gesture = None;
                     }
-                    cx.notify();
                 });
-                cx.notify();
             });
-        })
+        });
+        self.mark_gesture = Some(MarkGesture {
+            last: id,
+            dragging: false,
+            _hold: hold,
+        });
+    }
+
+    fn extend_mark(&mut self, id: i64, held: bool, cx: &mut Context<Self>) {
+        let Some(gesture) = self.mark_gesture.as_mut() else {
+            return;
+        };
+        // 跨行即进入拖选；定时器迟到时不能把已移动的指针拉回起点。
+        if held && gesture.dragging || !held && gesture.last == id {
+            return;
+        }
+        let valid = self.table.update(cx, |table, cx| {
+            let valid = table.delegate_mut().list.mark_span(gesture.last, id);
+            if valid {
+                cx.notify();
+            }
+            valid
+        });
+        if valid {
+            gesture.last = id;
+            gesture.dragging = true;
+            cx.notify();
+        } else {
+            self.mark_gesture = None;
+        }
+    }
+
+    fn end_mark(&mut self, cx: &mut Context<Self>) {
+        // 让同一松键事件产生的 click 先看到拖选状态，避免反向取消刚勾选的任务。
+        if self.mark_gesture.is_some() {
+            let shell = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = shell.update(cx, |this, _| this.mark_gesture = None);
+            });
+        }
+    }
+
+    fn toggle_mark(&mut self, id: i64, cx: &mut Context<Self>) {
+        if self.mark_gesture.as_ref().is_some_and(|g| g.dragging) {
+            return;
+        }
+        self.table.update(cx, |table, cx| {
+            let list = &mut table.delegate_mut().list;
+            if !list.marked.remove(&id) && list.position(id).is_some() {
+                list.marked.insert(id);
+            }
+            cx.notify();
+        });
+        cx.notify();
+    }
+}
+
+/// 表格和卡片使用同一套鼠标手势，空白占位行不绑定任务。
+fn selectable_row(row: Stateful<Div>, shell: WeakEntity<Shell>, id: i64) -> Stateful<Div> {
+    let down = shell.clone();
+    let moving = shell.clone();
+    row.on_mouse_down(MouseButton::Left, move |_, w, cx| {
+        let _ = down.update(cx, |this, cx| this.begin_mark(id, w, cx));
+    })
+    .on_mouse_move(move |ev, _, cx| {
+        if ev.pressed_button == Some(MouseButton::Left) {
+            let _ = moving.update(cx, |this, cx| this.extend_mark(id, false, cx));
+        }
+    })
+    .on_click(move |ev, _, cx| {
+        if ev.modifiers().control {
+            let _ = shell.update(cx, |this, cx| this.toggle_mark(id, cx));
+        }
+    })
+}
+
+/// 图标与复选框共用固定宽度，切换多选时文件名不会横移。
+fn task_check(shell: WeakEntity<Shell>, id: i64, list: &TaskList, icon: Icon) -> impl IntoElement {
+    let slot = h_flex().size_6().flex_none().justify_center();
+    if list.marked.is_empty() {
+        slot.child(
+            Button::new(("select-task", id as u64))
+                .small()
+                .ghost()
+                .icon(icon)
+                .tooltip(t::MARK)
+                .accessibility_label(t::MARK)
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = shell.update(cx, |this, cx| this.toggle_mark(id, cx));
+                }),
+        )
+    } else {
+        slot.child(
+            component::checkbox::Checkbox::new(("mark-task", id as u64))
+                .checked(list.marked.contains(&id))
+                .accessibility_label(t::MARK)
+                .on_change(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = shell.update(cx, |this, cx| this.toggle_mark(id, cx));
+                }),
+        )
+    }
 }
 
 pub(super) struct Downloads {
@@ -245,6 +353,19 @@ impl TableDelegate for Downloads {
             })
             .child(t::COLUMNS[index].1)
     }
+    fn render_tr(
+        &mut self,
+        ix: usize,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        let Some(row) = self.list.row(ix) else {
+            return div().id(("empty-row", ix));
+        };
+        let id = row.id();
+        selectable_row(div().id(("task-row", id as u64)), self.shell.clone(), id)
+    }
+
     fn render_td(
         &mut self,
         i: usize,
@@ -285,14 +406,12 @@ impl TableDelegate for Downloads {
                     .child(task_check(
                         self.shell.clone(),
                         id,
-                        self.list.marked.contains(&id),
-                    ))
-                    .child(
+                        &self.list,
                         Icon::new(Glyph::File)
                             .small()
                             .flex_none()
                             .text_color(cx.theme().secondary_foreground),
-                    )
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -403,20 +522,25 @@ impl TableDelegate for Downloads {
                             ),
                     )
                     .child(
-                        Button::new(("task-details", id as u64))
-                            .ghost()
-                            .xsmall()
-                            .icon(Icon::new(Glyph::Info))
-                            .tooltip(t::DETAIL_HINT)
-                            .accessibility_label(format!("{} · {}", t::DETAILS, row.name()))
-                            .on_click({
-                                let shell = self.shell.clone();
-                                move |_, w, cx| {
-                                    cx.stop_propagation();
-                                    let _ =
-                                        shell.update(cx, |this, cx| this.open_details(id, w, cx));
-                                }
-                            }),
+                        div()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(
+                                Button::new(("task-details", id as u64))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::new(Glyph::Info))
+                                    .tooltip(t::DETAIL_HINT)
+                                    .accessibility_label(format!("{} · {}", t::DETAILS, row.name()))
+                                    .on_click({
+                                        let shell = self.shell.clone();
+                                        move |_, w, cx| {
+                                            cx.stop_propagation();
+                                            let _ = shell.update(cx, |this, cx| {
+                                                this.open_details(id, w, cx)
+                                            });
+                                        }
+                                    }),
+                            ),
                     )
                     .into_any_element()
             }
@@ -924,6 +1048,15 @@ impl Shell {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
+                    .capture_any_mouse_up(cx.listener(|this, ev: &MouseUpEvent, _, cx| {
+                        if ev.button == MouseButton::Left {
+                            this.end_mark(cx);
+                        }
+                    }))
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.end_mark(cx)),
+                    )
                     .child(if show_empty_card {
                         // 无可见任务时直接居中展示空态引导，避免空表上悬着一条孤立表头和底部滚动条。
                         render_empty_stage(loaded, failed, no_tasks, &query, &cx.weak_entity(), cx)
@@ -1330,7 +1463,7 @@ impl Shell {
                                         TaskState::Canceled => (kit::Tone::Neutral, Glyph::X),
                                     }
                                 };
-                                let (tone_fg, tone_bg) = kit::tone_colors(tone, cx);
+                                let (tone_fg, _) = kit::tone_colors(tone, cx);
                                 let route_info =
                                     row.route().cloned().map(|trace| (trace, false)).or_else(
                                         || {
@@ -1367,6 +1500,7 @@ impl Shell {
                                 let shell_menu = shell.clone();
                                 let card = v_flex()
                                     .id(("task-card", id as u64))
+                                    .map(|row| selectable_row(row, shell.clone(), id))
                                     .w_full()
                                     .h_full()
                                     .px_3p5()
@@ -1391,7 +1525,10 @@ impl Shell {
                                             table.set_selected_row(ix, cx);
                                         });
                                         this.card_focus.focus(w, cx);
-                                        if ev.click_count() >= 2 {
+                                        if ev.click_count() >= 2
+                                            && !ev.modifiers().control
+                                            && this.table.read(cx).delegate().list.marked.is_empty()
+                                        {
                                             open(&row_open, false, cx);
                                         }
                                         cx.notify();
@@ -1422,22 +1559,11 @@ impl Shell {
                                                     .child(task_check(
                                                         shell.clone(),
                                                         id,
-                                                        list.marked.contains(&id),
+                                                        list,
+                                                        Icon::new(icon)
+                                                            .xsmall()
+                                                            .text_color(tone_fg),
                                                     ))
-                                                    .child(
-                                                        h_flex()
-                                                            .size_6()
-                                                            .flex_none()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .rounded(palette.control_radius)
-                                                            .bg(tone_bg)
-                                                            .child(
-                                                                Icon::new(icon)
-                                                                    .xsmall()
-                                                                    .text_color(tone_fg),
-                                                            ),
-                                                    )
                                                     .child(
                                                         div()
                                                             .flex_1()
@@ -1466,6 +1592,9 @@ impl Shell {
                                                     .flex_none()
                                                     .items_center()
                                                     .gap_1()
+                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                        cx.stop_propagation()
+                                                    })
                                                     .child(
                                                         kit::StatusPill::new(
                                                             ("card-status", id as u64),

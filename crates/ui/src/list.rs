@@ -155,6 +155,15 @@ pub struct TaskList {
 }
 
 impl TaskList {
+    /// 按当前可见顺序补齐鼠标越过的行。任一端已被移除或过滤时放弃这段手势。
+    pub(super) fn mark_span(&mut self, from: i64, to: i64) -> bool {
+        let (Some(a), Some(b)) = (self.position(from), self.position(to)) else {
+            return false;
+        };
+        self.marked.extend(&self.visible[a.min(b)..=a.max(b)]);
+        true
+    }
+
     pub(super) fn mark_all(&mut self, checked: bool) {
         self.marked.clear();
         if checked {
@@ -444,6 +453,22 @@ pub(super) fn eta(row: &Row) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dragging_adds_visible_ids_in_both_directions_without_toggling() {
+        let mut list = TaskList {
+            visible: vec![91, 4, 22, 7, 8],
+            marked: HashSet::from([8]),
+            ..Default::default()
+        };
+        assert!(list.mark_span(22, 22));
+        assert!(list.mark_span(22, 91));
+        assert!(list.mark_span(91, 4));
+        assert_eq!(list.marked, HashSet::from([91, 4, 22, 8]));
+        assert!(!list.mark_span(99, 7));
+        assert!(!list.mark_span(7, 99));
+        assert!(!list.marked.contains(&7));
+    }
 
     #[test]
     fn select_all_uses_visible_ids_and_can_be_cleared() {

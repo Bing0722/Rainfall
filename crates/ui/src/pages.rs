@@ -324,6 +324,7 @@ impl NetworkEditor {
 
 impl Shell {
     pub(super) fn navigate(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        self.mark_gesture = None;
         if index == 2 {
             if w.has_active_dialog(cx) {
                 return;

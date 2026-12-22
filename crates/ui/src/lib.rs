@@ -283,6 +283,7 @@ struct Shell {
     card_scroll: component::VirtualListScrollHandle,
     search: Entity<InputState>,
     table: Entity<TableState<downloads::Downloads>>,
+    mark_gesture: Option<downloads::MarkGesture>,
     draft: draft::Draft,
     customizer: pages::Customizer,
     network: pages::NetworkEditor,
@@ -318,6 +319,7 @@ impl Shell {
         });
         cx.subscribe(&table, |_, table, event: &TableEvent, cx| {
             if let TableEvent::DoubleClickedRow(index) = event
+                && table.read(cx).delegate().list.marked.is_empty()
                 && let Some(row) = table.read(cx).delegate().list.row(*index)
             {
                 downloads::open(row, false, cx)
@@ -378,6 +380,7 @@ impl Shell {
             frozen_history: None,
             deferred_updates: Vec::new(),
             inspected_id: None,
+            mark_gesture: None,
             last_clipboard: initial_clipboard,
             pages,
         }
@@ -540,6 +543,7 @@ impl Shell {
     }
 
     fn clear(&mut self, _: &ClearSearch, window: &mut Window, cx: &mut Context<Self>) {
+        self.mark_gesture = None;
         if self.inspected_id.is_some() {
             self.close_inspector(window, cx);
             return;
