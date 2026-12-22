@@ -1,6 +1,7 @@
 use super::*;
 use component::{
     color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState},
+    dialog::DialogEntrance,
     kbd::Kbd,
     popover::Popover,
     scroll::ScrollableElement as _,
@@ -340,6 +341,8 @@ impl Shell {
                 let dialog = kit::apply_overlay_surface(
                     dialog
                         .centered()
+                        // 默认下滑会移动居中锚点，大弹窗触及上边界后会在末帧跳动。
+                        .entrance(DialogEntrance::Fade)
                         .overlay_closable(true)
                         .keyboard(true)
                         .w(bounds.width)
