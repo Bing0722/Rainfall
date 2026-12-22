@@ -26,6 +26,19 @@ use gpui_kit::{
 use rainfall_app::LocalFile;
 use std::time::Duration;
 
+/// 将盘符或 UNC 前缀与首个名称放在一起，避免排版器在冒号后提前折行。
+/// 切片保留原分隔符，不向路径中插入可能被复制的不可见字符。
+fn path_parts(path: &str) -> impl Iterator<Item = &str> {
+    let prefix = path
+        .strip_prefix(r"\\")
+        .or_else(|| path.get(1..3).filter(|s| *s == r":\").map(|_| &path[3..]));
+    let rest = prefix.unwrap_or(path);
+    let first_end = rest
+        .find('\\')
+        .map_or(path.len(), |i| path.len() - rest.len() + i + 1);
+    std::iter::once(&path[..first_end]).chain(path[first_end..].split_inclusive('\\'))
+}
+
 pub(super) fn detail_percent(percent: f64) -> String {
     format!("{:.1}%", (percent * 10.).floor() / 10.)
 }
@@ -694,12 +707,20 @@ impl Shell {
                                                 .gap_1()
                                                 .items_start()
                                                 .child(
-                                                    div()
+                                                    h_flex()
                                                         .flex_1()
                                                         .min_w_0()
+                                                        .flex_wrap()
+                                                        .items_start()
                                                         .text_color(theme.foreground)
                                                         .font_family(theme.mono_font_family.clone())
-                                                        .child(clean_path),
+                                                        .children(path_parts(&clean_path).map(
+                                                            |part| {
+                                                                div()
+                                                                    .max_w_full()
+                                                                    .child(part.to_owned())
+                                                            },
+                                                        )),
                                                 )
                                                 .when(avail.reveal, |slot| {
                                                     slot.child(
@@ -1052,7 +1073,19 @@ fn open_hash_dialog(row: Row, w: &mut Window, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{detail_percent, redact_url};
+    use super::{detail_percent, path_parts, redact_url};
+
+    #[test]
+    fn path_wraps_between_names_without_losing_separators() {
+        let path = r"C:\Users\Bing\Downloads\镜像 2026.iso";
+        assert_eq!(
+            path_parts(path).collect::<Vec<_>>(),
+            [r"C:\Users\", r"Bing\", r"Downloads\", "镜像 2026.iso"]
+        );
+        for path in [r"\\server\share\文件", r"C:\镜像.iso", "文件名"] {
+            assert_eq!(path_parts(path).collect::<String>(), path);
+        }
+    }
 
     #[test]
     fn detail_does_not_round_unfinished_download_to_complete() {
